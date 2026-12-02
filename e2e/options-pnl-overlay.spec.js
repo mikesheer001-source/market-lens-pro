@@ -20,7 +20,7 @@ test('anchors the sideways payoff to the scenario date and keeps the dot at the 
     const begin=proto.beginPath,line=proto.lineTo,stroke=proto.stroke,arc=proto.arc,label=proto.fillText;
     const paths=new WeakMap();
     const colors=['#49d79d','#f08b82'];
-    window.payoffDrawing={colors:{},dot:null,anchor:null,dates:[]};
+    window.payoffDrawing={colors:{},dot:null,anchor:null,dates:{}};
     proto.beginPath=function(){paths.set(this,[]);return begin.call(this);};
     proto.lineTo=function(x,y){
       const path=paths.get(this);
@@ -43,7 +43,10 @@ test('anchors the sideways payoff to the scenario date and keeps the dot at the 
     proto.fillText=function(value,...args){
       if(this.canvas.closest('#price-chart')){
         if(['P&L at expiry','Modeled P&L'].includes(value))window.payoffDrawing.title=value;
-        if(/^Dec \d+$/.test(value)&&!window.payoffDrawing.dates.includes(value))window.payoffDrawing.dates.push(value);
+        if(/^Dec \d+$/.test(value)&&this.fillStyle==='#edf2f8'){
+          const transform=this.getTransform(),center=args[0]+this.measureText(value).width/2;
+          window.payoffDrawing.dates[value]=(transform.e+transform.a*center)/this.canvas.width;
+        }
       }
       return label.call(this,value,...args);
     };
@@ -94,7 +97,11 @@ test('anchors the sideways payoff to the scenario date and keeps the dot at the 
   await expect(page.locator('#price-chart')).toHaveAttribute('data-options-pnl-breakevens','[101]');
   await expect(page.locator('#price-chart')).toHaveAttribute('data-options-payoff-mode','expiry');
   await expect(page.locator('#price-chart')).toHaveAttribute('data-options-payoff-date',expiry);
-  await expect.poll(()=>page.evaluate(()=>window.payoffDrawing.dates)).toContain('Dec 19');
+  const dateAligned=label=>page.evaluate(label=>{
+    const {anchor,dates}=window.payoffDrawing;
+    return Math.abs(dates[label]-anchor)<.035;
+  },label);
+  await expect.poll(()=>dateAligned('Dec 19')).toBe(true);
   await expect.poll(()=>page.evaluate(()=>{
     const {anchor,colors,dot}=window.payoffDrawing;
     return anchor>0&&anchor<1&&colors['#49d79d']>=anchor&&colors['#f08b82']>=anchor&&dot?.x>=anchor;
@@ -136,7 +143,7 @@ test('anchors the sideways payoff to the scenario date and keeps the dot at the 
   await dockBuilder.getByLabel('Leg 1 expiry').fill(unquotedExpiry);
   await dockBuilder.getByLabel('Leg 2 expiry').fill(unquotedExpiry);
   await expect(page.locator('#price-chart')).toHaveAttribute('data-options-payoff-date',unquotedExpiry);
-  await expect.poll(()=>page.evaluate(()=>window.payoffDrawing.dates)).toContain('Dec 26');
+  await expect.poll(()=>dateAligned('Dec 26')).toBe(true);
   await configure(page,{optionsPnl:false});
   await expect(page.locator('#price-chart')).toHaveAttribute('data-options-pnl-status','off');
   await expect(page.locator('#price-chart')).toHaveAttribute('data-options-payoff-mode','off');

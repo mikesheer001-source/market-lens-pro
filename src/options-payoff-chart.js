@@ -114,8 +114,7 @@ export function optionsPayoffPrimitive(series,readPayoff,timeScale,{labelDate=fa
   }};
   const views=[{zOrder:()=> 'normal',renderer:()=>renderer}];
   const dateView=labelDate?[{
-    coordinate:()=>-1000,
-    fixedCoordinate:()=>readPayoff().dateX()??undefined,
+    coordinate:()=>readPayoff().dateX()??0,
     visible(){const x=readPayoff().dateX();return x!=null&&x>=0&&x<timeScale.width();},
     text:()=>{const {payoff}=readPayoff();return payoff?.available?payoffDateLabel(payoff.date,intraday):'';},
     textColor:()=> '#edf2f8',backColor:()=> '#36564e'
