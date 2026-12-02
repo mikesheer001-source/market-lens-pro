@@ -1,10 +1,10 @@
 import {test,expect} from './market-fixture.js';
-async function configurePnl(page){
+async function configurePnl(page,enabled=true){
  await page.locator('.chart-tools summary').click();
  await page.getByRole('button',{name:'Workspace tools & overlays',exact:true}).click();
  const dialog=page.locator('#chart-workspace-dialog');
  await dialog.locator('[data-chart-workspace-choice="options"]').setChecked(true);
- await dialog.locator('[data-chart-workspace-choice="optionsPnl"]').setChecked(true);
+ await dialog.locator('[data-chart-workspace-choice="optionsPnl"]').setChecked(enabled);
  await dialog.getByRole('button',{name:'Apply visibility'}).click();
 }
 test('builds call debit and put credit verticals from live contracts and updates Chart Lab expiration P&L',async({page})=>{
@@ -65,5 +65,35 @@ test('builds call debit and put credit verticals from live contracts and updates
  await configurePnl(page);
  await expect(page.locator('#price-chart')).toHaveAttribute('data-options-pnl-status','ready');
  await expect(page.locator('#price-chart')).toHaveAttribute('data-options-pnl-breakevens','[98]');
+
+ await configurePnl(page,false);
+ const toggle=page.locator('#chart-lab-panel').getByRole('button',{name:'Options Builder',exact:true});
+ await toggle.click();
+ const dock=page.getByRole('complementary',{name:'Chart options builder'});
+ await expect(toggle).toHaveAttribute('aria-expanded','true');
+ await expect(dock.getByRole('button',{name:new RegExp(expiry.slice(0,4)+'$')})).toHaveAttribute('aria-pressed','true');
+ await expect(page.locator('#price-chart')).toHaveAttribute('data-options-pnl-status','ready');
+ const date=dock.getByRole('slider',{name:/Scenario date/});
+ await expect(date).toBeEnabled();
+ const expiryOutput=await dock.locator('[data-ob="date-output"]').textContent();
+ await date.focus();
+ await date.press('Home');
+ await expect(dock.locator('[data-ob="date-output"]')).not.toHaveText(expiryOutput);
+
+ const strike=dock.locator('[data-strike-leg="1"] > span').nth(1);
+ await strike.scrollIntoViewIfNeeded();
+ const bounds=await strike.boundingBox();
+ const scale=await dock.locator('.options-dock-scale').boundingBox();
+ const x=bounds.x+bounds.width/2,y=bounds.y+bounds.height/2;
+ await page.mouse.move(x,y);
+ await page.mouse.down();
+ await page.mouse.move(x,y-scale.height*.86*5/16,{steps:8});
+ await page.mouse.up();
+ await expect(dock.locator('[data-strike-leg="1"]')).toHaveAccessibleName(/100/);
+ await toggle.click();
+ await expect(toggle).toHaveAttribute('aria-expanded','false');
+ await expect(dock).toBeHidden();
+ await toggle.click();
+ await expect(dock.locator('[data-strike-leg="1"]')).toHaveAccessibleName(/100/);
  expect(errors).toEqual([]);
 });

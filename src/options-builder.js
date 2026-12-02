@@ -90,6 +90,7 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
   let root, timer, pending, generation = 0;
   let ownerToken = getOptionsDevice(), feed = 'indicative', expirations = [], chain = [], feedVerified = false, nextPoll = 0;
   let message = '', spotSource = '', drag, rollFrom, resize, groupAnchor = null;
+  let docked = false;
   const chains = new Map();
   const state = {
     symbol:'SPY', price:'', width:'0.15', expiry:'', legs:[], fee:'0', package:'', preset:'',
@@ -304,7 +305,7 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
     $('expiry').innerHTML = expirations.length ? expirations.map(date => option(date,date,date===state.expiry)).join('') :
       option('','No expirations loaded');
     const strip = $('expiry-strip');
-    const left = strip.scrollLeft;
+    const left = strip.scrollLeft, top = strip.scrollTop;
     const hadFocus = strip.contains(document.activeElement);
     const groups = new Map();
     for (const date of expirations) {
@@ -315,15 +316,17 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
     strip.innerHTML = groups.size ? [...groups.values()].map(dates =>
       '<div class="options-month"><span>'+esc(monthFormat.format(new Date(dates[0]+'T00:00Z')))+'</span><div>'+
       dates.map(date => '<button type="button" data-expiry-day="'+esc(date)+'" aria-label="'+esc(expiryFormat.format(new Date(date+'T00:00Z')))+
-        '" aria-pressed="'+(date===state.expiry)+'">'+esc(Number(date.slice(-2)))+'</button>').join('')+'</div></div>').join('') :
+        '" aria-pressed="'+(date===state.expiry)+'">'+esc(docked?expiryFormat.format(new Date(date+'T00:00Z')):Number(date.slice(-2)))+'</button>').join('')+'</div></div>').join('') :
       '<span class="muted">Expirations appear when quotes load. Manual dates are available in Positions.</span>';
     strip.scrollLeft = left;
+    strip.scrollTop = top;
     renderVertical();
     const selected = strip.querySelector('[aria-pressed="true"]');
     if (selected) {
       if (hadFocus) selected.focus({preventScroll:true});
       const bounds = strip.getBoundingClientRect(), chip = selected.getBoundingClientRect();
       if (chip.left < bounds.left || chip.right > bounds.right) strip.scrollLeft += chip.left - bounds.left;
+      if (docked && (chip.top < bounds.top || chip.bottom > bounds.bottom)) strip.scrollTop += chip.top - bounds.top;
     }
   }
   function strategyAnchor() {
@@ -336,6 +339,9 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
     return strikeDomain(numeric(state.price),strikes,chain);
   }
   const positionPct = (strike,{low,high}) => 7 + 86 * clamp((strike-low)/(high-low),0,1);
+  const strikeChip = (leg,i,side) => '<button type="button" class="options-strike-chip '+side+'" data-strike-leg="'+i+
+    '" aria-label="Move leg '+(i+1)+' strike, '+esc(strikeLabel(leg))+'">'+
+    '<span data-flip="'+i+'">'+(side==='buy'?'B':'S')+' · </span><span>'+esc(strikeLabel(leg))+'</span><small>'+esc(leg.expiry?.slice(5) ?? '')+'</small></button>';
 
   function renderRuler(focusIndex) {
     if (drag) return;
@@ -349,6 +355,17 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
     const {low,high} = domain;
     const spot = numeric(state.price), anchor = strategyAnchor();
     const visible = state.legs.map((leg,i)=>({leg,i})).filter(({leg}) => numeric(leg.strike) > 0);
+    const ticks = Array.from({length:7},(_,i) => low+(high-low)*i/6).map((value,i) =>
+      '<span class="options-tick'+(i%2?' options-tick-minor':'')+'" style="--strike-x:'+positionPct(value,domain)+'%">'+
+      esc(shortPrice.format(value))+'</span>').join('');
+    const spotMarker=spot>0?'<span class="options-strike-spot" style="--strike-x:'+positionPct(spot,domain)+'%" title="'+esc('Underlying '+dollars(spot))+'"></span>':'';
+    if(docked){
+      const markers=visible.map(({leg,i})=>'<div class="options-dock-marker '+leg.side+'" style="--strike-x:'+
+        positionPct(Number(leg.strike),domain)+'%">'+strikeChip(leg,i,leg.side)+'</div>').join('');
+      ruler.innerHTML='<div class="options-dock-scale">'+ticks+spotMarker+markers+'</div>';
+      if(focusIndex!=null)ruler.querySelector('[data-strike-leg="'+focusIndex+'"]')?.focus({preventScroll:true});
+      return;
+    }
     const lanes = {buy:[],sell:[]};
     const markers = {buy:[],sell:[]};
     const width = Math.max(1,ruler.clientWidth);
@@ -361,16 +378,12 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
       if (lane < 0) lane = occupied.push([])-1;
       occupied[lane].push(center);
       markers[side].push('<div class="options-strike-marker" style="--strike-x:'+x+'%;--strike-lane:'+lane+'">'+
-        '<button type="button" class="options-strike-chip '+side+'" data-strike-leg="'+i+'" aria-label="Move leg '+(i+1)+' strike, '+esc(strikeLabel(leg))+'">'+
-        '<span data-flip="'+i+'">'+(side==='buy'?'B':'S')+' · </span><span>'+esc(strikeLabel(leg))+'</span><small>'+esc(leg.expiry?.slice(5) ?? '')+'</small></button></div>');
+        strikeChip(leg,i,side)+'</div>');
     }
-    const ticks = Array.from({length:7},(_,i) => low+(high-low)*i/6).map((value,i) =>
-      '<span class="options-tick'+(i%2?' options-tick-minor':'')+'" style="--strike-x:'+positionPct(value,domain)+'%">'+
-      esc(shortPrice.format(value))+'</span>').join('');
     ruler.innerHTML = '<div class="options-strike-scale">'+
       '<div class="options-strike-lanes buy" style="--ruler-lanes:'+lanes.buy.length+'">'+markers.buy.join('')+'</div>'+
       '<div class="options-strike-axis">'+ticks+
-      (spot > 0 ? '<span class="options-strike-spot" style="--strike-x:'+positionPct(spot,domain)+'%" title="'+esc('Underlying '+dollars(spot))+'"></span>' : '')+
+      spotMarker+
       (anchor>0&&visible.length===state.legs.length&&visible.length?'<button type="button" class="options-group-handle" data-shift-group style="--strike-x:'+positionPct(anchor,domain)+'%" aria-label="Move all option strikes" title="Drag to shift all legs together; arrow keys also work"><span aria-hidden="true">↔</span> <span data-group-value>'+esc(shortPrice.format(anchor))+'</span></button>':'')+
       '</div><div class="options-strike-lanes sell" style="--ruler-lanes:'+lanes.sell.length+'">'+markers.sell.join('')+'</div></div>';
     if (focusIndex != null) ruler.querySelector('[data-strike-leg="'+focusIndex+'"]')?.focus({preventScroll:true});
@@ -452,7 +465,7 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
     const leg = state.legs[i], domain = rulerDomain();
     const targets = targetsFor(leg,domain);
     drag = {pointer:event.pointerId,i,leg,marker,domain,targets,startX:event.clientX,
-      startY:event.clientY,width:$('ruler').getBoundingClientRect().width};
+      startY:event.clientY,width:(docked?marker.closest('.options-dock-scale').offsetHeight:$('ruler').getBoundingClientRect().width)};
     $('ruler').setPointerCapture(event.pointerId);
     marker.classList.add('is-dragging');
     event.preventDefault();
@@ -477,8 +490,8 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
       refreshMarks();return;
     }
     // A vertical gesture may remove a leg only by moving away from the axis.
-    if (!drag.intent && Math.max(Math.abs(dx),Math.abs(dy)) >= 8)
-      drag.intent = Math.abs(dy)>Math.abs(dx)*1.5 ? 'vertical' : 'horizontal';
+    if (!drag.intent && (docked?Math.abs(dy):Math.max(Math.abs(dx),Math.abs(dy))) >= 8)
+      drag.intent = !docked && Math.abs(dy)>Math.abs(dx)*1.5 ? 'vertical' : 'strike';
     if (drag.intent==='vertical') {
       const outward = leg.side==='buy' ? -dy : dy;
       const shift = Math.max(0,outward)*(leg.side==='buy' ? -1 : 1);
@@ -488,8 +501,9 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
       return;
     }
     if (!drag.intent || !targets.length) return;
-    if (!drag.preview && Math.abs(dx)<3) return;
-    const price = Number(leg.strike)+dx/Math.max(1,width*.86)*(domain.high-domain.low);
+    const movement=docked?-dy:dx;
+    if (!drag.preview && Math.abs(movement)<3) return;
+    const price = Number(leg.strike)+movement/Math.max(1,width*.86)*(domain.high-domain.low);
     const row = nearestStrike(targets,price);
     if (!row || row===drag.row) return;
     drag.row = row;
@@ -513,9 +527,9 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
     drag = null;
     if (event.type==='pointerup' && intent==='vertical' && outward>40 && outward>Math.abs(dx)*1.5)
       return removeLeg(i);
-    if (event.type==='pointerup' && intent==='horizontal' && !targets.length)
+    if (event.type==='pointerup' && intent==='strike' && !targets.length)
       setMessage('Load contracts for this leg’s expiration to drag its strike.');
-    if (event.type==='pointerup' && intent==='horizontal' && row) commitStrike(i,row,false);
+    if (event.type==='pointerup' && intent==='strike' && row) commitStrike(i,row,false);
     else {
       renderRuler();
       refreshMarks();
@@ -530,11 +544,11 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
       return;
     }
     const marker = event.target.closest('[data-strike-leg]');
-    if (!marker || !['ArrowLeft','ArrowRight'].includes(event.key)) return;
+    if (!marker || !(docked?['ArrowDown','ArrowUp']:['ArrowLeft','ArrowRight']).includes(event.key)) return;
     event.preventDefault();
     const i = Number(marker.dataset.strikeLeg), leg = state.legs[i];
     const targets = targetsFor(leg,rulerDomain());
-    const row = event.key==='ArrowLeft' ? targets.findLast(row=>row.strike<Number(leg.strike)) :
+    const row = ['ArrowLeft','ArrowDown'].includes(event.key) ? targets.findLast(row=>row.strike<Number(leg.strike)) :
       targets.find(row=>row.strike>Number(leg.strike));
     if (row) commitStrike(i,row,true);
   }
@@ -793,6 +807,9 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
       $('plot').textContent = text;
       $('grid').innerHTML = '';
       $('range').hidden = true;
+      $('scenario-time').disabled=true;
+      $('scenario-time').removeAttribute('aria-valuetext');
+      $('date-output').textContent='';
     };
     if (!legs.length) return showEmpty('Add legs to see your strategy payoff.');
     if (legs.some(leg => !(leg.strike > 0 && leg.strike <= 1e6) ||
@@ -855,6 +872,7 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
       (!validModel ? ' · Enter valid model inputs for earlier dates' : '');
     $('price-output').textContent = dollars(focus)+' underlying · '+dollars(pointAt)+' P&L';
     $('scenario-time').disabled = expiry <= now;
+    $('scenario-time').setAttribute('aria-valuetext',usTime(allowFuture || at === expiry ? at : expiry));
     $('range-output').textContent = '±'+state.chartRange+'%';
     $('iv-output').textContent = (shift > 0 ? '+' : '')+num(shift,0)+' pp';
     $('plot').hidden = state.view === 'table';
@@ -1025,6 +1043,7 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
     }
   }
   function mount(host, worker) {
+    docked = host.parentElement?.id==='chart-options-dock';
     root = host;
     host.dataset.worker = worker;
     root.innerHTML = '<header class="options-page-head"><div><h1>Options Builder</h1>'+
@@ -1059,10 +1078,11 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
       '<div class="options-vertical-actions"><button type="button" class="btn small" data-vertical-action="midpoints">Use live quote midpoints</button>'+
       '<button type="button" class="btn primary" data-vertical-action="apply">Replace positions with this spread</button></div>'+
       '<p class="section-note">Entry premiums start at the live bid/ask midpoint and remain editable. Max profit, max loss, breakeven and risk/reward use exact expiration intrinsic value and selected entry premiums, including fees. Applying replaces the current Options Builder position and updates the existing Chart Lab P&amp;L overlay.</p></div></section>'+
-      '<div class="options-ruler-head"><h2>Strikes</h2><p>Drag the gold price handle to shift all legs · Drag individual legs sideways · Swipe buys up or sells down to remove · Tap B/S to flip</p></div>'+
+      '<div class="options-ruler-head"><h2>Strikes</h2><p class="options-horizontal-hint">Drag the gold price handle to shift all legs · Drag individual legs sideways · Swipe buys up or sells down to remove · Tap B/S to flip</p><p class="options-dock-hint">Drag legs up or down to change strikes. Tap B/S to flip.</p></div>'+
       '<div class="options-quick-add buy" role="group" aria-label="Add buy legs"><button type="button" class="btn small" data-quick-type="call" data-quick-side="buy">+ Buy Call</button>'+
       '<button type="button" class="btn small" data-quick-type="put" data-quick-side="buy">+ Buy Put</button></div>'+
-      '<div data-ob="ruler" class="options-ruler" role="group" aria-label="Strike ruler"></div>'+
+      '<div class="options-strike-workspace"><div data-ob="ruler" class="options-ruler" role="group" aria-label="Strike ruler"></div>'+
+      '<div class="options-dock-date" data-ob="dock-date"></div></div>'+
       '<div class="options-quick-add sell" role="group" aria-label="Add sell legs"><button type="button" class="btn small" data-quick-type="call" data-quick-side="sell">+ Sell Call</button>'+
       '<button type="button" class="btn small" data-quick-type="put" data-quick-side="sell">+ Sell Put</button></div></div>'+
       '<div class="panel-body options-payoff">'+
@@ -1072,7 +1092,7 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
       '<div class="options-metrics" data-ob="metrics"></div><div class="subtle options-payoff-greeks" data-ob="payoff-greeks"></div><div class="options-plot" data-ob="plot"></div>'+
       '<div class="table-wrap options-scenario-table" data-ob="grid" hidden></div>'+
       '<div class="options-ranges" data-ob="range" hidden>'+
-      '<label class="field options-date-control">Scenario date <output data-ob="date-output"></output><input data-ob="scenario-time" type="range" min="0" max="100" value="'+state.time+'"></label>'+
+      '<label class="field options-date-control">Scenario date <output data-ob="date-output"></output><input data-ob="scenario-time" type="range" aria-label="Scenario date" min="0" max="100" value="'+state.time+'"></label>'+
       '<label class="field">Price range <output data-ob="range-output"></output><input data-ob="chart-range" type="range" min="5" max="80" value="'+state.chartRange+'"></label>'+
       '<label class="field">IV shift <output data-ob="iv-output"></output><input data-ob="scenario-iv" type="range" min="-50" max="150" value="'+esc(state.shift)+'"></label>'+
       '<label class="field options-date-control">Scenario underlying price <output data-ob="price-output"></output><input data-ob="scenario-price" type="range" min="0" max="100" value="'+state.focus+'"></label></div>'+
@@ -1117,6 +1137,7 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
       refreshMarks();
     });
     resize.observe(host);
+    positionDateControl();
     renderExpiry();
     renderChain();
     updatePositions();
@@ -1127,7 +1148,23 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
     else setMessage('Use your quote link to load Alpaca prices.');
 
   }
-  return {mount,chartPositions,openApproval() {
+  function positionDateControl(){
+    const field=$('scenario-time').closest('label');
+    const target=docked?$('dock-date'):$('range');
+    if(field.parentElement!==target)target.prepend(field);
+  }
+  return {mount,chartPositions,setDocked(enabled,symbol){
+    if(!active())return;
+    if(docked!==enabled){
+      docked=enabled;drag=null;
+      positionDateControl();renderExpiry();renderRuler();refreshMarks();
+    }
+    if(docked&&!state.legs.length&&state.symbol!==symbol){
+      const ticker=$('symbol');
+      ticker.value=symbol;
+      control({target:ticker,type:'change'});
+    }
+  },openApproval() {
     const code = optionsApprovalLink();
     if (active() && code !== null) void approveBrowser(code);
   },unmount() {

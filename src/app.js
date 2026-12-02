@@ -73,6 +73,7 @@ async function initApp(){
   const sharedSettings=({tab,apiBaseUrl,workspaceSections,...rest}={})=>rest;
   const workspaceLayout=readWorkspaceLayout(localStorage);
   let chartTools=readChartWorkspace(localStorage),refreshWorkspaceOverlays=null;
+  let chartOptionsOpen=false;
   // Visibility is browser-local, like other chart overlay visibility. Never
   // rewrite shared indicator settings merely to hide a median projection.
   const medianVisibilityKey='market-lens-pro-options-median-visibility-v1';
@@ -1343,9 +1344,11 @@ async function initApp(){
       chartIcon('<path d="M9 4H4v5m11-5h5v5m0 6v5h-5m-6 0H4v-5"/>');
     return '<div class="chart-toolbar"><div class="chart-toolbar-symbol">'+
       '<span class="chart-ticker-caption" aria-hidden="true">Active ticker</span>'+
+      '<div class="chart-symbol-actions">'+
       '<button type="button" class="chart-ticker" data-action="chart-symbol-picker" data-symbol="'+esc(S.symbol)+
       '" aria-label="Change symbol, '+esc(S.symbol)+'" aria-haspopup="dialog"><span class="chart-ticker-name">'+esc(S.symbol)+'</span>'+
-      chartIcon('<path d="m6 9 6 6 6-6"/>')+'</button></div>'+
+      chartIcon('<path d="m6 9 6 6 6-6"/>')+'</button>'+
+      '<button type="button" class="btn small chart-options-toggle" data-action="chart-options-toggle" aria-controls="chart-options-dock" aria-expanded="'+chartOptionsOpen+'">Options Builder</button></div></div>'+
       '<div class="chart-toolbar-controls">'+frameScale+
       '<div class="chart-toolbar-actions">'+
       '<button type="button" class="chart-add-indicator" data-action="indicator-picker" aria-haspopup="dialog"><span aria-hidden="true">+</span> New indicator</button>'+
@@ -1606,8 +1609,10 @@ async function initApp(){
     const panel='<div class="panel '+(S.chartFullscreen?'chart-is-fullscreen':'')+
       '" id="chart-lab-panel" data-fullscreen="'+S.chartFullscreen+'">'+chartControls()+scanReviewControls()+
       '<div class="chart-readout" id="readout">'+chartReadout(b.at(-1))+'<span id="options-pnl-readout" class="chart-options-pnl-readout" hidden></span></div>'+chartWorkspaceControls()+
+      '<div class="chart-options-layout'+(chartOptionsOpen?' has-options-dock':'')+'">'+
       '<div class="chart-stage" id="chart-stage"><div class="chart-area" id="price-chart"'+(!S.chartFullscreen&&S.chartHeight!=null?' style="height:'+S.chartHeight+'px"':'')+'></div>'+
-      chartIndicatorLegend(b)+'</div><div class="chart-ranges" aria-label="Chart range" role="group">'+
+      chartIndicatorLegend(b)+'</div><aside id="chart-options-dock" aria-label="Chart options builder"'+(chartOptionsOpen?'':' hidden')+'></aside></div>'+
+      '<div class="chart-ranges" aria-label="Chart range" role="group">'+
       button('1M','range-1m','small')+button('3M','range-3m','small')+button('1Y','range-1y','small')+
       button('All','range-all','small')+button('Fit','range-fit','small')+
       (intradayTf(S.chart.tf)?button('Refresh '+sourceResolution(S.chart.tf).replace('Min','m')+' bars','refresh-intraday','small chart-refresh'):'')+
@@ -2263,6 +2268,7 @@ async function initApp(){
       retainedOptionsHost=document.createElement('section');retainedOptionsHost.id='options-builder';
       parent.append(retainedOptionsHost);optionsBuilder.mount(retainedOptionsHost,S.apiBaseUrl);
     }else parent.append(retainedOptionsHost);
+    optionsBuilder.setDocked(parent.id==='chart-options-dock',S.symbol);
   }
   function mountBacktestCharts(){
     if(!equityChart&&(S.portfolioMode?activePortfolioResult()?.curve?.length:S.result?.curve?.length))mountEquity();
@@ -2275,7 +2281,10 @@ async function initApp(){
     const key=section.dataset.workspaceSection,body=section.querySelector(':scope > .workspace-content');
     if(!body)return;
     if(!body.dataset.mounted){
-      if(key==='options')mountOptionsIn(body);
+      if(key==='options'){
+        if(chartOptionsOpen)body.textContent='Options Builder is open beside the chart.';
+        else mountOptionsIn(body);
+      }
       else body.innerHTML=key==='screener'?screenerView(false):views[key]();
       body.dataset.mounted='true';mountedWorkspaceKeys.add(key);
     }
@@ -2368,7 +2377,7 @@ async function initApp(){
   function render(){
     clearWorkspaceDrag();
     if(liveScanPending&&(quickScreenerVisible()||S.tab==='charts'||S.tab==='data'))applyPendingLiveScan();
-    const keepOptions=S.tab==='options'||S.tab==='charts'&&(S.workspaceSections.options||mountedWorkspaceKeys.has('options'));
+    const keepOptions=S.tab==='options'||S.tab==='charts'&&(chartOptionsOpen||S.workspaceSections.options||mountedWorkspaceKeys.has('options'));
     if(retainedOptionsHost){
       if(keepOptions)retainedOptionsHost.remove();
       else{optionsBuilder.unmount();retainedOptionsHost=null;mountedWorkspaceKeys.delete('options');}
@@ -2384,6 +2393,7 @@ async function initApp(){
       if(S.data.has(S.symbol)){
         S.chartRecentSymbols=[S.symbol,...S.chartRecentSymbols.filter(symbol=>symbol!==S.symbol)].slice(0,6);
       }
+      if(chartOptionsOpen)mountOptionsIn($('#chart-options-dock'));
       mountChartResize();mountPriceChart();populateChartWorkspaces();
     }
     if(['charts','backtest','optimize'].includes(S.tab)&&intradayTf(S.chart.tf)&&
@@ -3566,6 +3576,16 @@ async function initApp(){
       if(resetPriceScale(chart)){if(S.chart.duplicatePricePane)chart.priceScale('right',1).applyOptions({autoScale:true});$('#chart-axis-hint').textContent='Price scale reset';}
     },
     'duplicate-price-chart':()=>{preserveChartViewport();S.chart.duplicatePricePane=!S.chart.duplicatePricePane;render();$('[data-action="duplicate-price-chart"]')?.closest('details')?.querySelector('summary')?.focus({preventScroll:true});},
+    'chart-options-toggle':()=>{
+      preserveChartViewport();
+      chartOptionsOpen=!chartOptionsOpen;
+      if(chartOptionsOpen){
+        chartTools={...chartTools,optionsPnl:true};
+        writeChartWorkspace(localStorage,chartTools);
+      }
+      render();
+      $('[data-action="chart-options-toggle"]')?.focus({preventScroll:true});
+    },
     'chart-fullscreen':()=>setChartFullscreen(true),
     'chart-exit-fullscreen':()=>setChartFullscreen(false),
     'indicator-picker':()=>openIndicatorDialog(),
