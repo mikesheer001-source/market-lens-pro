@@ -48,6 +48,22 @@ test('canvas primitive draws circles at the exact time and price coordinates, wi
   assert.deepEqual(calls.filter(call=>call[0]==='text').map(call=>call[1]),points.flatMap(p=>[p.title,p.caption]));
   assert.ok(calls.filter(call=>call[0]==='rect').every(call=>call[4]===34));
 });
+test('the forecast labels the last visible point on each line while retaining all dots',()=>{
+  const points=medianChartPoints([10,90].flatMap((probability,index)=>levels.map(level=>({
+    ...level,probability,price:level.price-index*45,projectionGroup:'forecast'
+  }))));
+  const dots=[],labels=[];
+  const ctx={
+    save(){},restore(){},beginPath(){},fill(){},fillRect(){},measureText(text){return {width:text.length*6};},
+    fillText(text){labels.push(text);},arc(x,y){dots.push([x,y]);}
+  };
+  const chart={timeScale:()=>({timeToCoordinate:time=>time===levels[0].expiry?180:360})};
+  const series={priceToCoordinate:price=>200-price};
+  const primitive=medianDotPrimitive(chart,()=>points.map(point=>({point,series})));
+  primitive.paneViews()[0].renderer().draw({useMediaCoordinateSpace(fn){fn({context:ctx,mediaSize:{width:550,height:230}});}});
+  assert.equal(dots.length,4);
+  assert.deepEqual(labels,['10% above · $108.00*','90% above · $63.00*']);
+});
 test('layer stores values only at expiration and clears all projection slots when results disappear',async()=>{
   let timeline=[],range={from:0,to:10},data=[],refreshes=0,autoScale=false,removed=0,detached=0,viewed=0;
   const scale={getVisibleLogicalRange:()=>range,setVisibleLogicalRange:value=>{range=value;},

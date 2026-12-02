@@ -6,9 +6,13 @@ const expiryMs=expiry=>typeof expiry==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(expi
 const projectionTime=(ms,intraday)=>intraday?(ms+20*3_600_000)/1000:isoDay(ms);
 export function medianChartPoints(levels,intraday=false){
   return levels.filter(level=>Number.isFinite(level.price)&&level.price>0&&Number.isFinite(expiryMs(level.expiry)))
-    .map(level=>({...level,time:projectionTime(expiryMs(level.expiry),intraday),
-      title:(level.probability==null?'50/50':level.probability+'% above')+' · '+level.label+(level.confidence==='lower'?' · Low conf.':''),
-      caption:level.expiry+(intraday?' 20:00 UTC':'')+' · $'+level.price.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})}))
+    .map(level=>{
+      const priceLabel='$'+level.price.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
+      const title=level.probability==null?'50/50 · '+level.label:level.probability+'% above · '+priceLabel;
+      const confidence=level.confidence==='lower'?(level.probability==null?' · Low conf.':'*'):'';
+      return {...level,time:projectionTime(expiryMs(level.expiry),intraday),title:title+confidence,
+        caption:level.expiry+(intraday?' 20:00 UTC':'')+' · '+priceLabel};
+    })
     .sort((a,b)=>dateMs(a.time)-dateMs(b.time));
 }
 // These are whitespace dates, not price bars. Use weekday slots on daily/intraday
@@ -57,20 +61,34 @@ export function medianDotPrimitive(chart,readPoints){
       if(!visible.length)return;
       ctx.save();
       ctx.font='600 11px system-ui, sans-serif';ctx.textBaseline='top';
+      const lineEnds=new Map();
+      for(const entry of visible){
+        const {point,x,y}=entry;
+        if(point.probability==null||x<0||x>width||y<0||y>height)continue;
+        const key=point.projectionGroup+':'+point.probability;
+        if(!lineEnds.has(key)||lineEnds.get(key).x<x)lineEnds.set(key,entry);
+      }
       const labels=[];
-      for(const {point,x,y} of visible){
-        const w=Math.ceil(Math.max(ctx.measureText(point.title).width,ctx.measureText(point.caption).width))+12,h=34;
+      for(const entry of visible){
+        const {point,x,y}=entry;
+        const forecast=point.probability!=null;
+        if(forecast&&lineEnds.get(point.projectionGroup+':'+point.probability)!==entry)continue;
+        const {title}=point;
+        const caption=forecast?'':point.caption;
+        const w=Math.ceil(Math.max(ctx.measureText(title).width,ctx.measureText(caption).width))+12;
+        const h=forecast?19:34;
         const clamp=(n,min,max)=>Math.min(Math.max(min,max),Math.max(min,n));
         const candidates=[[x+9,y-h-4],[x-w-9,y-h-4],[x+9,y+6],[x-w-9,y+6],[x-w/2,y-h-9],[x-w/2,y+9]]
           .map(([left,top])=>({left:clamp(left,2,width-w-2),top:clamp(top,2,height-h-2),w,h}));
         const overlaps=(a,b)=>a.left<b.left+b.w+3&&a.left+a.w+3>b.left&&a.top<b.top+b.h+3&&a.top+a.h+3>b.top;
         const coversDot=box=>visible.some(dot=>dot.x+5>box.left&&dot.x-5<box.left+box.w&&dot.y+5>box.top&&dot.y-5<box.top+box.h);
         const box=candidates.find(candidate=>!coversDot(candidate)&&!labels.some(label=>overlaps(candidate,label)))||
-          candidates.find(candidate=>!coversDot(candidate))||candidates[0];
+          (!forecast&&(candidates.find(candidate=>!coversDot(candidate))||candidates[0]));
+        if(!box)continue;
         labels.push(box);
         ctx.fillStyle='#19221e';ctx.fillRect(box.left,box.top,box.w,box.h);
-        ctx.fillStyle=point.color;ctx.fillText(point.title,box.left+6,box.top+4);
-        ctx.fillStyle='#dce8df';ctx.fillText(point.caption,box.left+6,box.top+18);
+        ctx.fillStyle=point.color;ctx.fillText(title,box.left+6,box.top+4);
+        if(caption){ctx.fillStyle='#dce8df';ctx.fillText(caption,box.left+6,box.top+18);}
       }
       for(const {point,x,y} of visible){
         ctx.beginPath();ctx.arc(x,y,4.5,0,2*Math.PI);ctx.fillStyle=point.color;ctx.fill();
@@ -131,7 +149,7 @@ export function createMedianDotLayer({chart,base,lineSeries,lastTime,tf,onInitia
     return {
       attached({requestUpdate}){dotPrimitive.attached({requestUpdate});linePrimitive.attached({requestUpdate});},
       detached(){dotPrimitive.detached();linePrimitive.detached();},
-      paneViews(){return [...dotPrimitive.paneViews(),...linePrimitive.paneViews()];},
+      paneViews(){return [...linePrimitive.paneViews(),...dotPrimitive.paneViews()];},
       refresh(){dotPrimitive.refresh();linePrimitive.refresh();}
     };
   }
