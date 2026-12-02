@@ -627,15 +627,17 @@ tr[data-vol-symbol] td:nth-child(3){min-width:138px}
 .options-ruler-head { display:grid; gap:3px; margin:12px 0 9px; }
 .options-ruler-head p { margin:3px 0 0; color:var(--muted); font-size:12px; }
 .options-ruler { padding:5px 0; min-width:0; }
-.options-dock-date,.options-dock-hint { display:none; }
+.options-dock-date,.options-dock-hint,.options-dock-setup { display:none; }
 #chart-options-dock .options-vertical,#chart-options-dock .options-horizontal-hint { display:none; }
 #chart-options-dock .options-dock-hint,#chart-options-dock .options-dock-date { display:block; }
+#chart-options-dock .options-dock-setup { display:block; margin-bottom:6px; }
+#chart-options-dock .options-dock-setup summary { padding:5px 0; }
 #chart-options-dock .options-page-head { align-items:start; margin-bottom:8px; }
 #chart-options-dock .options-page-head h1 { font-size:19px; }
 #chart-options-dock .options-page-head .btn { min-height:32px; padding:5px 8px; }
 #chart-options-dock .options-workbench > .panel-body { padding:10px; }
 #chart-options-dock .options-toolbar { grid-template-columns:repeat(2,minmax(0,1fr)); }
-#chart-options-dock .options-date-strip { display:grid; max-height:136px; overflow:auto; }
+#chart-options-dock .options-date-strip { display:grid; max-height:100px; overflow:auto; }
 #chart-options-dock .options-month > div { display:grid; grid-template-columns:1fr; gap:3px; }
 #chart-options-dock .options-month button { width:100%; min-height:32px; text-align:left; }
 #chart-options-dock .options-strike-workspace { display:grid; grid-template-columns:minmax(0,1fr) 91px; gap:4px; }

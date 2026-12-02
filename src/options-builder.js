@@ -1055,6 +1055,7 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
       '<label class="field options-preset">Strategy preset<select data-ob="preset">'+option('','Choose a preset')+
       Object.keys(PRESETS).map(name=>option(name,name,state.preset===name)).join('')+'</select></label>'+
       '<button type="button" class="btn" data-ob="preset-apply">Apply preset</button></div>'+
+      '<details class="options-dock-setup" data-ob="dock-setup"><summary>Ticker &amp; presets</summary></details>'+
       '<div class="options-expirations"><h2>Expiration</h2><div class="options-date-strip" data-ob="expiry-strip" role="group" aria-label="Available expirations"></div></div>'+
       '<section class="panel options-vertical" aria-label="Vertical spread builder"><div class="panel-header"><div><h2>Vertical spread builder</h2><p class="section-note">Two listed legs · same expiration · equal contract quantity</p></div><button type="button" class="btn small" data-vertical-action="refresh">Refresh live strikes</button></div>'+
       '<div class="panel-body"><div class="options-vertical-settings">'+
@@ -1137,7 +1138,7 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
       refreshMarks();
     });
     resize.observe(host);
-    positionDateControl();
+    positionDockControls();
     renderExpiry();
     renderChain();
     updatePositions();
@@ -1148,16 +1149,20 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
     else setMessage('Use your quote link to load Alpaca prices.');
 
   }
-  function positionDateControl(){
+  function positionDockControls(){
     const field=$('scenario-time').closest('label');
     const target=docked?$('dock-date'):$('range');
     if(field.parentElement!==target)target.prepend(field);
+    const toolbar=root.querySelector('.options-toolbar');
+    const setup=$('dock-setup');
+    if(docked && toolbar.parentElement!==setup)setup.append(toolbar);
+    if(!docked && toolbar.parentElement===setup)setup.before(toolbar);
   }
   return {mount,chartPositions,setDocked(enabled,symbol){
     if(!active())return;
     if(docked!==enabled){
       docked=enabled;drag=null;
-      positionDateControl();renderExpiry();renderRuler();refreshMarks();
+      positionDockControls();renderExpiry();renderRuler();refreshMarks();
     }
     if(docked&&!state.legs.length&&state.symbol!==symbol){
       const ticker=$('symbol');
