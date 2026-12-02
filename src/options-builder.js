@@ -1,5 +1,5 @@
 import {MAX_LEGS, PRESETS, boxRate, expirationTime, expiryPnl, expiryStats, initialDebit,
-  netGreeks, quoteEstimates, scenarioPnl} from './options-payoff.js';
+  netGreeks, quoteEstimates, scenarioPnl, optionsScenarioDate} from './options-payoff.js';
 import {nearestStrike, strikeDomain, strikeTargets, groupStrikeTargets} from './options-strike-ruler.js';
 import {verticalSpreadMetrics} from './options-vertical.js';
 import {OPTIONS_DEVICE_KEY, getOptionsDevice, optionsApiUrl, requestOptions} from './options-api.js';
@@ -102,13 +102,14 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
   const v = name => root.querySelector('#vertical-'+name);
   const manualExpiry = days => localDate(Date.now()+DAY*days);
   const active = () => root?.isConnected;
-  // Share only the active position inputs and timestamped quote marks with Chart Lab.
-  // Device credentials and the Options Builder's model assumptions never leave this module.
+  const scenarioInputs=()=>({time:state.time,iv:numeric(state.iv),shift:numeric(state.shift),
+    rate:numeric(state.rate),dividend:numeric(state.dividend)});
+  // Share the position and scenario inputs with the chart's payoff curve.
   const chartPositions=()=>({symbol:state.symbol,feed,fee:numeric(state.fee),
-    packagePremium:numeric(state.package),legs:state.legs.map(({strike,side,type,expiry,quantity,entry,
+    packagePremium:numeric(state.package),scenario:scenarioInputs(),legs:state.legs.map(({strike,side,type,expiry,quantity,entry,
       multiplier,root,symbol,quote})=>({strike:numeric(strike),side,type,expiry,
       quantity:numeric(quantity),entry:numeric(entry),multiplier:numeric(multiplier),root,symbol,
-      quote:quote?{bid:numeric(quote.bid),ask:numeric(quote.ask),time:quote.time??null}:null}))});
+      quote:quote?{bid:numeric(quote.bid),ask:numeric(quote.ask),time:quote.time??null,iv:numeric(quote.iv)}:null}))});
   let lastChartPositions='';
   function publishChartPositions(){
     const snapshot=chartPositions(),key=JSON.stringify(snapshot);
@@ -822,16 +823,9 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
     if (pkg == null && legs.some(leg => leg.entry == null || leg.entry < 0 || leg.entry > 1e6))
       return showEmpty('Enter the premium for each leg or a signed package price.');
     const debit = pkg == null ? initialDebit(legs,fee) : pkg + legs.reduce((sum,leg) => sum+fee*leg.quantity,0);
-    const dates = legs.map(leg => leg.expiresAt);
-    const expiry = Math.min(...dates);
-    const single = dates.every(t => t === expiry);
     const now = Date.now();
-    const start = Math.min(now,expiry);
-    const at = Math.round(start+(expiry-start)*state.time/100);
-    const iv = numeric(state.iv), shift = numeric(state.shift), rate = numeric(state.rate), dividend = numeric(state.dividend);
-    const validModel = [iv,shift,rate,dividend].every(v => v != null) && iv > 0 && iv <= 500 &&
-      Math.abs(shift)<=500 && Math.abs(rate)<=100 && dividend>=0 && dividend<=100;
-    const model = {iv:iv/100,shift:shift/100,rate:rate/100,dividend:dividend/100};
+    const {expiry,single,start,at,validModel,model} = optionsScenarioDate(legs,scenarioInputs(),now);
+    const shift = numeric(state.shift);
     const stats = single ? expiryStats(legs,debit) : null;
     const box = boxRate(legs,debit,now,expiry);
     const allowFuture = validModel && at !== expiry;

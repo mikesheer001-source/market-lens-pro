@@ -1,7 +1,8 @@
 import {createHistoryCache,frameLatest} from './history-cache.js';
 import {createMedianDotLayer} from './options-median-chart.js';
 import {readChartWorkspace,writeChartWorkspace,chartAlertLevels,chartOptionLevels,matchingTradeMarkers} from './chart-workspace.js';
-import {chartOptionsPnl} from './chart-options-pnl.js';
+import {chartOptionsPayoff,chartOptionsPnl} from './chart-options-pnl.js';
+import {optionsPayoffPrimitive,payoffBandWidth,signedPayoff} from './options-payoff-chart.js';
 import {readWorkspaceLayout,writeWorkspaceLayout,moveWorkspace} from './workspace-layout.js';
 import {getOptionsDevice, requestOptions} from './options-api.js';
 import {loadOptionsMedians, medianHorizons, loadOptionsProbability, probabilityHorizons, probabilityBands} from './options-median.js';
@@ -1519,7 +1520,7 @@ async function initApp(){
       ['pine','Pine plots & shapes','Keep the applied scripts; hide or show their output.'],
       ['alertLevels','Price alert levels','Daily-close thresholds for the active symbol. RSI alerts remain in the alert list.'],
       ['strikes','Options strike levels','Matching builder contract strikes or user-entered assumptions, not quotes.'],
-      ['optionsPnl','Options P&L overlay','Green/red expiration payoff from Builder entry/package premiums, live mark P&L from executable bid/ask quotes, and breakeven levels. Requires fresh quotes for every leg and a shared expiration; no option-pricing model is used.']
+      ['optionsPnl','Options P&L overlay','Sideways P&L curve on the chart price axis. The Scenario date slider selects a modeled date or expiration payoff. Fresh bid/ask quotes are used for the separate live mark.']
     ]]
   ];
   function openChartWorkspaceTools(){
@@ -2489,84 +2490,59 @@ async function initApp(){
       }
       return series;
     }
-    function removePriceOverlay(series){
-      const mirror=mirrorSeries.get(series);
-      if(mirror){chart.removeSeries(mirror);mirrorSeries.delete(series);}
-      chart.removeSeries(series);
-    }
     function addPriceLine(options){
       return [base.createPriceLine(options),duplicateBase?.createPriceLine(options)];
     }
     function removePriceLine([primary,mirror]){
       base.removePriceLine(primary);if(mirror)duplicateBase.removePriceLine(mirror);
     }
-    let workspaceLines=[],lastWorkspaceLevels='',optionsPnlSeries=[],lastOptionsPnlKey='';
-    let activeOptionsPnl=null,displayedIndex=b.length-1;
-    const updateOptionsPnlReadout=(index=displayedIndex)=>{
+    let workspaceLines=[],lastWorkspaceLevels='';
+    let activeOptionsPnl=null,activePayoff=null,displayedIndex=b.length-1;
+    const latest=b.at(-1);
+    const readPayoff=()=>({payoff:activePayoff,spot:latest.close});
+    const payoffViews=[base,duplicateBase].filter(Boolean).map(series=>{
+      const view=optionsPayoffPrimitive(series,readPayoff);
+      series.attachPrimitive(view);
+      return view;
+    });
+    const updateOptionsPnlReadout=()=>{
       const node=$('#options-pnl-readout');
       if(!node)return;
       if(!chartTools.optionsPnl){node.hidden=true;node.textContent='';return;}
       node.hidden=false;
-      const money=value=>new Intl.NumberFormat('en-US',{style:'currency',currency:'USD',maximumFractionDigits:2}).format(value);
-      const signed=value=>(value>0?'+':value<0?'−':'')+money(Math.abs(value));
-      if(activeOptionsPnl?.available){
-        const point=activeOptionsPnl.points[index]||activeOptionsPnl.points.at(-1);
-        if(point){
-          node.className='chart-options-pnl-readout '+(point.pnl>=0?'positive':'negative');
-          node.textContent='Expiry '+signed(point.pnl)+' · Live '+signed(activeOptionsPnl.markPnl);
-          node.title='Exact intrinsic payoff at expiration for '+money(point.price)+
-            '. Live mark-to-market uses bid to close long legs and ask to close short legs; fees are included.';
-          return;
-        }
-      }
-      if(Number.isFinite(activeOptionsPnl?.markPnl)){
-        node.className='chart-options-pnl-readout '+(activeOptionsPnl.markPnl>=0?'positive':'negative');
-        node.textContent='Live mark '+signed(activeOptionsPnl.markPnl)+' · '+(activeOptionsPnl.reason||'No exact expiration curve');
-        node.title='Live liquidation P&L from timestamped option bid/ask quotes, less the Builder entry premium and fees.';
-        return;
-      }
-      node.className='chart-options-pnl-readout muted';
-      node.textContent=activeOptionsPnl?.reason||'No quote-verified Options Builder position for '+S.symbol+'.';
-      node.title='The overlay requires a matching position and fresh live option quotes for every leg.';
+      const value=activePayoff?.available?activePayoff.pnlAt(latest.close):null;
+      const mark=activeOptionsPnl?.markPnl;
+      const live=Number.isFinite(mark)?'Live '+signedPayoff(mark):activeOptionsPnl?.reason;
+      const scenario=Number.isFinite(value)?(activePayoff.mode==='expiry'?'Expiry ':'Modeled ')+
+        signedPayoff(value)+' at $'+format(latest.close):activePayoff?.reason;
+      const sign=Number.isFinite(value)?value:mark;
+      node.className='chart-options-pnl-readout '+(Number.isFinite(sign)?(sign>=0?'positive':'negative'):'muted');
+      node.textContent=[...new Set([scenario,live].filter(Boolean))].join(' · ');
+      node.title='The curve uses the latest chart price and the selected scenario date. The live mark uses current bid/ask quotes.';
     };
     refreshWorkspaceOverlays=()=>{
       if(!el.isConnected)return;
       const snapshot=optionsBuilder.chartPositions();
       const alerts=chartTools.alertLevels?chartAlertLevels(S.alerts,S.symbol):[];
       const strikes=chartTools.strikes?chartOptionLevels(snapshot,S.symbol):[];
-      const pnl=chartTools.optionsPnl?chartOptionsPnl(snapshot,S.symbol,b):null;
-      activeOptionsPnl=pnl;
-      const optionKey=JSON.stringify([chartTools.optionsPnl,snapshot,b.length,b[0]?.time,b.at(-1)?.time,
-        pnl?.status,pnl?.debit,pnl?.quoteTime,pnl?.breakevens]);
-      if(lastOptionsPnlKey!==optionKey){
-        lastOptionsPnlKey=optionKey;
-        for(const series of optionsPnlSeries)removePriceOverlay(series);
-        optionsPnlSeries=[];
-        if(chartTools.optionsPnl&&pnl?.available){
-          const profitData=pnl.points.map(point=>point.pnl>=0?
-            {time:point.time,value:point.price}:{time:point.time});
-          const lossData=pnl.points.map(point=>point.pnl<0?
-            {time:point.time,value:point.price}:{time:point.time});
-          if(profitData.some(point=>Number.isFinite(point.value))){
-            const series=addPriceOverlay(LineSeries,{color:'#49d79d',lineWidth:3,
-              priceLineVisible:false,lastValueVisible:false,crosshairMarkerVisible:false,
-              title:'Options expiration P&L · profit'},profitData);
-            optionsPnlSeries.push(series);
-          }
-          if(lossData.some(point=>Number.isFinite(point.value))){
-            const series=addPriceOverlay(LineSeries,{color:'#f08b82',lineWidth:3,
-              priceLineVisible:false,lastValueVisible:false,crosshairMarkerVisible:false,
-              title:'Options expiration P&L · loss'},lossData);
-            optionsPnlSeries.push(series);
-          }
-        }
-        const roots=pnl?.available?pnl.breakevens:[];
-        el.dataset.optionsPnlStatus=chartTools.optionsPnl?(pnl?.status||'unavailable'):'off';
-        el.dataset.optionsPnlProfitPoints=String(pnl?.available?pnl.points.filter(point=>point.pnl>=0).length:0);
-        el.dataset.optionsPnlLossPoints=String(pnl?.available?pnl.points.filter(point=>point.pnl<0).length:0);
-        el.dataset.optionsPnlBreakevens=JSON.stringify(roots.map(value=>Number(value.toFixed(6))));
-      }
-      const breakevens=pnl?.available?pnl.breakevens.map((price,index)=>({price,label:'Options BE '+(index+1)})):[];
+      const wasVisible=activePayoff?.available;
+      const now=Date.now();
+      activeOptionsPnl=chartTools.optionsPnl?chartOptionsPnl(snapshot,S.symbol,[latest],now):null;
+      activePayoff=chartTools.optionsPnl?chartOptionsPayoff(snapshot,S.symbol,now):null;
+      if(activePayoff?.available&&!wasVisible)requestAnimationFrame(()=>{
+        if(!el.isConnected||!activePayoff?.available)return;
+        const axes=chart.timeScale(),range=axes.getVisibleLogicalRange(),width=axes.width();
+        const latestX=axes.timeToCoordinate(latest.time),edge=width-payoffBandWidth(width)-12;
+        if(!range||latestX==null||latestX<=edge||latestX>width)return;
+        const shift=Math.ceil((latestX-edge)*(range.to-range.from+1)/width);
+        axes.setVisibleLogicalRange({from:range.from+shift,to:range.to+shift});
+      });
+      for(const view of payoffViews)view.refresh();
+      const roots=activePayoff?.breakevens??[];
+      el.dataset.optionsPnlStatus=activeOptionsPnl?.status??'off';
+      el.dataset.optionsPayoffMode=activePayoff?.mode??'off';
+      el.dataset.optionsPnlBreakevens=JSON.stringify(roots.map(value=>Number(value.toFixed(6))));
+      const breakevens=roots.map((price,index)=>({price,label:'Options BE '+(index+1)}));
       const key=JSON.stringify([alerts,strikes,breakevens]);
       if(lastWorkspaceLevels!==key){
         lastWorkspaceLevels=key;
@@ -2704,7 +2680,7 @@ async function initApp(){
       if(!el.isConnected||index===displayedIndex)return;
       displayedIndex=index;
       readout.innerHTML=chartReadout(b[index])+'<span id="options-pnl-readout" class="chart-options-pnl-readout" hidden></span>';
-      updateOptionsPnlReadout(index);
+      updateOptionsPnlReadout();
       for(const [key,series] of indicatorData){
         const [value,...details]=series.map(values=>values[index]);
         const node=valuesByIndicator.get(key),next=indicatorValue(indicatorTypes.get(key)??key,value,details);

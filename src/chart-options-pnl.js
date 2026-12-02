@@ -1,4 +1,4 @@
-import {expirationTime,expiryPnl,expiryStats,initialDebit} from './options-payoff.js';
+import {expirationTime,expiryPnl,expiryStats,initialDebit,optionsScenarioDate,scenarioPnl} from './options-payoff.js';
 
 const numeric=value=>value===''||value==null?null:Number(value);
 const units=leg=>(leg.side==='buy'?1:-1)*leg.quantity*leg.multiplier;
@@ -6,11 +6,7 @@ const unavailable=(status,reason,extra={})=>({
   available:false,status,reason,points:[],breakevens:[],markPnl:null,...extra
 });
 
-/**
- * Exact expiration payoff plus a current, executable bid/ask liquidation mark.
- * No volatility, Black-Scholes, synthetic quote, or interpolated option price is used.
- */
-export function chartOptionsPnl(snapshot,symbol,bars,now=Date.now(),maxQuoteAgeMs=120_000){
+function positionInputs(snapshot,symbol){
   if(!snapshot||snapshot.symbol!==symbol)
     return unavailable('symbol-mismatch','Options Builder is set to '+(snapshot?.symbol||'another symbol')+
       ', not '+symbol+'.');
@@ -22,12 +18,52 @@ export function chartOptionsPnl(snapshot,symbol,bars,now=Date.now(),maxQuoteAgeM
     return unavailable('invalid-fee','Enter a valid Options Builder fee per contract.');
 
   const legs=snapshot.legs.map(leg=>({...leg,strike:numeric(leg.strike),quantity:numeric(leg.quantity),
-    multiplier:numeric(leg.multiplier)??100,entry:numeric(leg.entry)}));
-  if(legs.some(leg=>!(leg.strike>0)||!Number.isInteger(leg.quantity)||leg.quantity<1||leg.quantity>10000||
-    !(leg.multiplier>0)||!['buy','sell'].includes(leg.side)||!['call','put'].includes(leg.type)||
-    !Number.isFinite(expirationTime(leg))))
+    multiplier:numeric(leg.multiplier)??100,entry:numeric(leg.entry),expiresAt:expirationTime(leg)}));
+  if(legs.some(leg=>!(leg.strike>0&&leg.strike<=1e6)||!Number.isInteger(leg.quantity)||leg.quantity<1||leg.quantity>10000||
+    !(Number.isFinite(leg.multiplier)&&leg.multiplier>0)||!['buy','sell'].includes(leg.side)||!['call','put'].includes(leg.type)||
+    !Number.isFinite(leg.expiresAt)))
     return unavailable('invalid-position','Every option leg needs a valid side, type, strike, quantity and expiration.');
+  return {legs,fee,packagePremium};
+}
 
+function positionDebit({legs,fee,packagePremium}){
+  if(packagePremium==null&&legs.some(leg=>leg.entry==null||leg.entry<0||leg.entry>1e6))
+    return unavailable('missing-premium','Enter each leg premium or a net package premium in Options Builder.');
+  const fees=legs.reduce((sum,leg)=>sum+fee*leg.quantity,0);
+  const debit=packagePremium==null?initialDebit(legs,fee):packagePremium+fees;
+  return Number.isFinite(debit)?debit:unavailable('invalid-premium','The selected position has an invalid entry premium.');
+}
+
+function expirationBreakevens(legs,debit){
+  const {roots,flat}=expiryStats(legs,debit);
+  return [...roots,...flat.flatMap(([low,high])=>Number.isFinite(high)?[low,high]:[low])]
+    .filter(value=>Number.isFinite(value)&&value>=0).sort((a,b)=>a-b)
+    .filter((value,index,array)=>!index||Math.abs(value-array[index-1])>1e-7);
+}
+
+/** Price-conditional payoff, calculated from the position's set entry terms. */
+export function chartOptionsPayoff(snapshot,symbol,now=Date.now()){
+  const inputs=positionInputs(snapshot,symbol);
+  if(!inputs.legs)return inputs;
+  const {legs}=inputs;
+  const debit=positionDebit(inputs);
+  if(typeof debit!=='number')return debit;
+  const {expiry,single,at,validModel,model}=optionsScenarioDate(legs,snapshot.scenario,now);
+  if(expiry<=now)return unavailable('expired','The selected option expiration has passed.');
+  if(!single&&!validModel)return unavailable('invalid-model','Enter valid pricing assumptions to chart mixed expirations.');
+  const exact=single&&(at===expiry||!validModel);
+  const date=exact?expiry:at;
+  const pnlAt=price=>exact?expiryPnl(legs,price,debit):scenarioPnl(legs,price,date,debit,model);
+  const breakevens=exact?expirationBreakevens(legs,debit):[];
+  const knots=[...legs.map(leg=>leg.strike),...breakevens];
+  return {available:true,mode:exact?'expiry':'modeled',date,pnlAt,breakevens,knots};
+}
+
+/** Quote-verified expiration payoff and current bid/ask liquidation P&L. */
+export function chartOptionsPnl(snapshot,symbol,bars,now=Date.now(),maxQuoteAgeMs=120_000){
+  const inputs=positionInputs(snapshot,symbol);
+  if(!inputs.legs)return inputs;
+  const {legs}=inputs;
   const quoteTimes=[];
   for(const leg of legs){
     const quote=leg.quote,bid=numeric(quote?.bid),ask=numeric(quote?.ask);
@@ -39,20 +75,15 @@ export function chartOptionsPnl(snapshot,symbol,bars,now=Date.now(),maxQuoteAgeM
       return unavailable('stale-live-quotes','An option quote is older than two minutes. Refresh prices in Options Builder.');
     quoteTimes.push(quoteTime);
   }
-  if(packagePremium==null&&legs.some(leg=>leg.entry==null||leg.entry<0||leg.entry>1e6))
-    return unavailable('missing-premium','Enter each leg premium or a net package premium in Options Builder.');
-
-  const fees=legs.reduce((sum,leg)=>sum+fee*leg.quantity,0);
-  const debit=packagePremium==null?initialDebit(legs,fee):packagePremium+fees;
-  if(!Number.isFinite(debit))
-    return unavailable('invalid-premium','The selected position has an invalid entry premium.');
+  const debit=positionDebit(inputs);
+  if(typeof debit!=='number')return debit;
 
   // Conservative executable close marks: sell long legs at bid and buy back short legs at ask.
   const liquidation=legs.reduce((sum,leg)=>sum+
     units(leg)*(leg.side==='buy'?leg.quote.bid:leg.quote.ask),0);
   const markPnl=liquidation-debit;
   const quoteTime=Math.min(...quoteTimes);
-  const expirations=legs.map(expirationTime);
+  const expirations=legs.map(leg=>leg.expiresAt);
   const expiry=Math.min(...expirations);
   const mark={markPnl,quoteTime,feed:snapshot.feed||'unknown',debit,legs:legs.length};
 
@@ -71,9 +102,6 @@ export function chartOptionsPnl(snapshot,symbol,bars,now=Date.now(),maxQuoteAgeM
   if(!points.length)
     return unavailable('no-chart-bars','No genuine chart closes are available for the selected symbol.',{...mark});
 
-  const stats=expiryStats(legs,debit);
-  const breakevens=[...stats.roots,...stats.flat.flatMap(([low,high])=>
-    Number.isFinite(high)?[low,high]:[low])].filter(value=>Number.isFinite(value)&&value>=0)
-    .sort((a,b)=>a-b).filter((value,index,array)=>!index||Math.abs(value-array[index-1])>1e-7);
+  const breakevens=expirationBreakevens(legs,debit);
   return {available:true,status:'ready',reason:'',...mark,expiry,breakevens,points};
 }

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {chartOptionsPnl} from '../src/chart-options-pnl.js';
+import {chartOptionsPnl,chartOptionsPayoff} from '../src/chart-options-pnl.js';
 
 const now=Date.parse('2026-11-27T00:00:00Z');
 const expiry='2026-12-18';
@@ -75,4 +75,31 @@ test('rejects wrong-symbol, empty, invalid-premium and expired positions',()=>{
   selected.legs[0].expiry='2026-11-20';
   selected.legs[1].expiry='2026-11-20';
   assert.equal(chartOptionsPnl(selected,'SPY',bars,now).status,'expired');
+});
+
+test('sideways expiry payoff uses entry prices and keeps working when the live mark is stale',()=>{
+  const snapshot=position();
+  snapshot.legs[1].quote=quote(1,2,now-120_001);
+  const curve=chartOptionsPayoff(snapshot,'SPY',now);
+  assert.equal(curve.mode,'expiry');
+  assert.deepEqual(curve.breakevens,[101]);
+  assert.deepEqual([99,101,110].map(curve.pnlAt),[-100,0,400]);
+  assert.equal(chartOptionsPnl(snapshot,'SPY',bars,now).status,'stale-live-quotes');
+});
+
+test('the scenario date reprices the chart curve and supports mixed expirations',()=>{
+  const snapshot=position();
+  const terminal=chartOptionsPayoff(snapshot,'SPY',now);
+  snapshot.scenario={time:0};
+  const today=chartOptionsPayoff(snapshot,'SPY',now);
+  assert.equal(today.mode,'modeled');
+  assert.equal(today.date,now);
+  assert.notEqual(today.pnlAt(110),terminal.pnlAt(110));
+  snapshot.legs[1].expiry='2026-12-19';
+  snapshot.legs[1].quote=null;
+  snapshot.scenario.time=100;
+  const firstExpiry=chartOptionsPayoff(snapshot,'SPY',now);
+  assert.equal(firstExpiry.mode,'modeled');
+  assert.equal(firstExpiry.date,terminal.date);
+  assert.ok(Number.isFinite(firstExpiry.pnlAt(110)));
 });

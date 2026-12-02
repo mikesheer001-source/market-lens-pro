@@ -818,7 +818,7 @@ tr[data-vol-symbol] td:nth-child(3){min-width:138px}
 .chart-options-median-status{white-space:normal;overflow-wrap:anywhere;max-width:min(100%,460px);color:var(--muted)}
 
 
-/* Quote-verified options P&L shown beside the selected chart bar readout. */
+/* Latest-price scenario payoff and the quote-verified live mark. */
 .chart-options-pnl-readout {
   margin-inline-start:auto;
   padding:3px 7px;
