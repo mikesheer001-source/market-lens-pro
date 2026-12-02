@@ -13,8 +13,11 @@ const optionsPanel=page=>page.locator('#chart-workspaces > [data-workspace-secti
 
 test('draws quote-verified green/red expiration P&L and breakevens, then recalculates premium and quantity edits',async({page})=>{
   test.setTimeout(90_000);
-  const expiry=new Date(Date.now()+21*86_400_000).toISOString().slice(0,10);
-  const quoteTime=new Date().toISOString();
+  const now=new Date('2026-11-28T04:25:00Z');
+  await page.clock.setFixedTime(now);
+  const expiry='2026-12-19';
+  const unquotedExpiry='2026-12-26';
+  const quoteTime=now.toISOString();
   const symbols=['SPY'+expiry+'C100','SPY'+expiry+'C105'];
   const bars=[99,102,110].map((close,index)=>({
     t:new Date(Date.UTC(2026,10,24+index,21)).toISOString(),
@@ -70,7 +73,7 @@ test('draws quote-verified green/red expiration P&L and breakevens, then recalcu
   await expect(page.locator('#price-chart')).toHaveAttribute('data-options-pnl-profit-points','1');
   await expect(page.locator('#price-chart')).toHaveAttribute('data-options-pnl-loss-points','2');
 
-  await workspaceBuilder.getByLabel('Leg 2 expiry').fill('2026-12-19');
+  await workspaceBuilder.getByLabel('Leg 2 expiry').fill(unquotedExpiry);
   await expect(page.locator('#price-chart')).toHaveAttribute('data-options-pnl-status','missing-live-quotes');
   await expect(page.locator('#options-pnl-readout')).toContainText('Fresh live bid/ask quotes');
   await configure(page,{optionsPnl:false});
