@@ -210,6 +210,84 @@ test('swiping a chip up removes it and dragging it sideways moves the strike', a
   await expect(builder.locator('[data-ob=position-count]')).toHaveText('1');
 });
 
+test('the chart dock rolls same-expiry trades together and supports touch editing and removal',async({page})=>{
+  const now=Date.now(),time=new Date(now).toISOString();
+  const dates=[7,14,21,28].map(days=>new Date(now+days*86_400_000).toISOString().slice(0,10));
+  const [first,next,far,missing]=dates;
+  const contracts=expiry=>(expiry===missing?[95,100]:[95,100,105,110]).map(strike=>({
+    symbol:'SPY'+expiry+strike,root:'SPY',type:'call',expiry,strike,multiplier:100,
+    quote:{bid:2,ask:3,time}
+  }));
+  await page.route('**/api/options/**',route=>{
+    const url=new URL(route.request().url());
+    if(url.pathname.endsWith('/device'))return route.fulfill({status:204});
+    if(url.pathname.endsWith('/expirations'))return route.fulfill({json:{
+      feed:'indicative',expirations:dates,underlying:{value:100,time,feed:'IEX'}
+    }});
+    if(url.pathname.endsWith('/chain'))return route.fulfill({json:{
+      feed:'indicative',contracts:contracts(url.searchParams.get('expiry'))
+    }});
+    const quotes=Object.fromEntries(dates.flatMap(contracts).map(row=>[row.symbol,row.quote]));
+    return route.fulfill({json:{feed:'indicative',quotes}});
+  });
+  await page.setViewportSize({width:390,height:844});
+  await page.goto('./#options-setup='+'b'.repeat(64));
+  const builder=page.locator('#options-builder');
+  await expect(builder.locator('[data-ob=status]')).toContainText('4 contracts');
+  await builder.getByLabel('Strategy preset').selectOption('Bull call debit spread');
+  await builder.getByRole('button',{name:'Apply preset'}).click();
+  await page.locator('.mobile-nav [data-tab="charts"]').click();
+  await page.locator('[data-action="chart-options-toggle"]').click();
+  const dock=page.getByRole('complementary',{name:'Chart options builder'});
+  const legDate=leg=>dock.getByLabel('Leg '+leg+' expiry',{exact:true});
+  const choose=date=>dock.locator('[data-expiry-day="'+date+'"]');
+  await choose(next).click();
+  await expect(legDate(1)).toHaveValue(next);
+  await expect(legDate(2)).toHaveValue(next);
+
+  await choose(missing).click();
+  await expect(dock.locator('[data-ob=status]')).toContainText('Trade kept its original expiration');
+  await expect(choose(next)).toHaveAttribute('aria-pressed','true');
+  await expect(legDate(1)).toHaveValue(next);
+  await expect(legDate(2)).toHaveValue(next);
+
+  const cdp=await page.context().newCDPSession(page);
+  await cdp.send('Emulation.setTouchEmulationEnabled',{enabled:true,maxTouchPoints:1});
+  const marker=leg=>dock.locator('[data-strike-leg="'+leg+'"] > span:nth-child(2)');
+  const center=async leg=>{
+    await marker(leg).scrollIntoViewIfNeeded();
+    const b=await marker(leg).boundingBox();
+    return {x:b.x+b.width/2,y:b.y+b.height/2};
+  };
+  const touch=(type,touchPoints)=>cdp.send('Input.dispatchTouchEvent',{type,touchPoints});
+  await touch('touchStart',[await center(1)]);
+  const editor=page.getByRole('dialog',{name:'Edit leg 2'});
+  await expect(editor).toBeVisible();
+  await touch('touchEnd',[]);
+  await editor.getByRole('combobox',{name:'Expiration',exact:true}).selectOption(far);
+  await editor.getByRole('button',{name:'Save leg'}).click();
+  await expect(editor).toBeHidden();
+  await expect(legDate(1)).toHaveValue(next);
+  await expect(legDate(2)).toHaveValue(far);
+  await expect(dock.locator('[data-ob=expiry-mode]')).toHaveText('Per-leg dates');
+  await choose(first).click();
+  await expect(dock.locator('[data-ob=status]')).toContainText('4 contracts');
+  await expect(legDate(1)).toHaveValue(next);
+  await expect(legDate(2)).toHaveValue(far);
+
+  const swipe=async offset=>{
+    const from=await center(0);
+    await touch('touchStart',[from]);
+    await touch('touchMove',[{x:from.x+offset,y:from.y}]);
+    await touch('touchEnd',[]);
+  };
+  await swipe(54);
+  await expect(dock.locator('[data-ob=position-count]')).toHaveText('2');
+  await swipe(-54);
+  await expect(dock.locator('[data-ob=position-count]')).toHaveText('1');
+  await expect(legDate(1)).toHaveValue(far);
+});
+
 test('tapping B/S on a chip flips buy to sell and flips debit to credit', async ({page}) => {
   const builder = await gotoBuilderWithGreeks(page);
   await builder.getByRole('button',{name:'+ Buy Call',exact:true}).click();

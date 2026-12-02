@@ -54,7 +54,15 @@ async function initApp(){
   const priceColor=n=>n==null?'muted':n>=0?'positive':'negative';
   const dateLabel=t=>typeof t==='number'?new Date(t*1000).toISOString().slice(0,16).replace('T',' '):String(t);
   const tabNames={screener:'Screener',charts:'Chart Lab',backtest:'Backtest',options:'Options Builder',optimize:'Optimize',scripts:'Script Lab',data:'Data Center'};
-  const tabIcons={screener:'📊',charts:'📈',backtest:'🧪',options:'◫',optimize:'⚙️',scripts:'🧩',data:'🗂️'};
+  const tabIcons={
+    screener:'<path d="M4 5h16l-6 7v5l-4 2v-7z"/>',
+    charts:'<path d="M4 4v15h16M7 14l4-5 4 3 5-6"/>',
+    backtest:'<path d="M4 12a8 8 0 1 1 2 5.3M4 7v5h5m3-5v5l3 2"/>',
+    options:'<path d="M4 5h16v14H4zM12 5v14M7 9h2m6 6h2"/>',
+    optimize:'<path d="M5 7h14M5 12h14M5 17h14M9 5v4m6 1v4m-5 1v4"/>',
+    scripts:'<path d="m8 6-5 6 5 6m8-12 5 6-5 6M14 4l-4 16"/>',
+    data:'<ellipse cx="12" cy="6" rx="7" ry="3"/><path d="M5 6v12c0 4 14 4 14 0V6M5 12c0 4 14 4 14 0"/>'
+  };
   const preset={
     trend:[{metric:'emaDist',tf:'D',op:'>',value:0},{metric:'rsi',tf:'D',op:'<',value:60}],
     original:[{metric:'emaDist',tf:'W',op:'>',value:0},{metric:'rsi',tf:'W',op:'<',value:50},{metric:'rsi',tf:'D',op:'<',value:50},{metric:'rsi',tf:'2H',op:'<',value:50}],
@@ -715,7 +723,7 @@ async function initApp(){
   function destroyCharts(){refreshWorkspaceOverlays=null;syncMedianChart=null;viewMedianDots=null;for(const stop of medianUnmount.splice(0))stop();if(chart){chart.remove();chart=null;}if(equityChart){equityChart.remove();equityChart=null;}if(leaderboardChart){leaderboardChart.remove();leaderboardChart=null;}if(tradeChart){tradeChart.remove();tradeChart=null;}}
   function shell(){
     const links=keys=>keys.map(key=>'<button class="nav-btn '+(S.tab===key?'active':'')+'" data-tab="'+key+
-      '"'+(S.tab===key?' aria-current="page"':'')+'><span class="nav-icon" aria-hidden="true">'+tabIcons[key]+'</span>'+tabNames[key]+'</button>').join('');
+      '"'+(S.tab===key?' aria-current="page"':'')+'><span class="nav-icon" aria-hidden="true">'+chartIcon(tabIcons[key])+'</span>'+tabNames[key]+'</button>').join('');
     const nav=mobile=>{
       const keys=Object.keys(tabNames);
       if(!mobile)return '<nav aria-label="Primary navigation" class="nav">'+links(keys)+'</nav>';
@@ -724,9 +732,9 @@ async function initApp(){
         '<details class="mobile-more"><summary class="nav-btn '+(extra.includes(S.tab)?'active':'')+
         '">More <span aria-hidden="true">⌄</span></summary><div class="mobile-more-links">'+links(extra)+'</div></details></nav>';
     };
-    $('#app').innerHTML='<a href="#main" class="skip-link">Skip to workspace</a><div class="shell"><aside class="sidebar"><div class="brand"><div class="brand-mark" aria-hidden="true">ML</div><div><strong>MARKET LENS</strong><small>PRO WORKSTATION</small></div></div><div><div class="nav-label">Workspace</div>'+nav()+'</div><div class="sidebar-bottom">DATA NOTICE<br/>Changes sync to the public site automatically. Anyone using the site can view and edit shared data.<p>No trades sent.</p></div></aside><div class="workspace"><header class="topbar"><div class="top-left"><strong>Market Lens Pro</strong><span class="workspace-label">/ Independent strategy laboratory</span></div><div class="top-actions"><span class="status"><span class="dot"></span>Alpaca data</span><span class="source-badge" role="status">'+status()+'</span>'+(!hasLiveData()&&S.scan.status==='fallback'?button('Retry data','mode-live','small'):'')+'<button class="btn" data-action="import">Import CSV</button></div></header>'+nav(true)+'<main id="main" class="main" tabindex="-1"></main></div></div><input id="csv-file" type="file" accept=".csv,text/csv" multiple hidden/>';
+    $('#app').innerHTML='<a href="#main" class="skip-link">Skip to workspace</a><div class="shell"><aside class="sidebar"><div class="brand"><div class="brand-mark" aria-hidden="true">ML</div><strong>Market Lens Pro</strong></div>'+nav()+'<details class="sidebar-bottom"><summary>Shared workspace</summary><p>Anyone using the site can view and edit shared data. No trades are sent.</p></details></aside><div class="workspace"><header class="topbar"><div class="top-left"><strong>Market Lens Pro</strong></div><div class="top-actions"><span class="source-badge" role="status">'+status()+'</span>'+(!hasLiveData()&&S.scan.status==='fallback'?button('Retry data','mode-live','small'):'')+'<button class="btn ghost" data-action="import">Import CSV</button></div></header>'+nav(true)+'<main id="main" class="main" tabindex="-1"></main></div></div><input id="csv-file" type="file" accept=".csv,text/csv" multiple hidden/>';
   }
-  const head=(name,desc,tools='')=>'<div class="headrow"><div><div class="eyebrow">Market Lens / '+name+'</div><h1>'+name+'</h1><p class="subtle">'+desc+'</p></div><div class="flex">'+tools+'</div></div>';
+  const head=(name,desc,tools='')=>'<div class="headrow"><div><h1>'+name+'</h1><p class="subtle">'+desc+'</p></div><div class="flex">'+tools+'</div></div>';
   const button=(label,action,variant='')=>'<button type="button" class="btn '+variant+'" data-action="'+action+'">'+label+'</button>';
   const select=(items,value,attr)=>'<select '+attr+'>'+items.map(([v,t])=>'<option value="'+esc(v)+'"'+(v===value?' selected':'')+'>'+esc(t)+'</option>').join('')+'</select>';
   const timeframes=CHART_FRAMES.map(([id,label])=>[id,label+(isIntraday(id)?' · genuine intraday OHLCV':' · daily OHLCV')]);
@@ -1075,7 +1083,7 @@ async function initApp(){
     const freshnessBadge=freshness?'<div id="scan-freshness" class="freshness-strip '+(freshness.allFresh?'fresh-ok':'fresh-warning')+
       '" role="status"><strong>'+(freshness.allFresh?'Fresh daily bars':'Stale daily bars')+'</strong> · reference latest-bar session '+
       esc(freshness.expected)+' · '+(freshness.checked-stale.length)+'/'+freshness.checked+' current'+
-      (stale.length?'<details class="freshness-details" open><summary>'+stale.length+' older or missing symbol(s)</summary>'+
+      (stale.length?'<details class="freshness-details"><summary>'+stale.length+' older or missing symbols</summary>'+
         '<span>'+stale.map(x=>esc(x.symbol)+' ('+esc(x.latest||'missing')+'): '+esc(staleReason(x.symbol))).join(' · ')+'</span></details>':'')+
       '<small>Actual ALPACA '+esc(String(S.liveFeed).toUpperCase())+' 1Day bars · reference is the most common observed last-bar date (not the clock cutoff). '+
       (S.scan.retry?.attempted?.length?'Worker retried '+S.scan.retry.attempted.length+' stale tickers once.':'')+
@@ -1344,7 +1352,6 @@ async function initApp(){
       chartIcon('<path d="M4 9h5V4m6 0v5h5m0 6h-5v5m-6 0v-5H4"/>'):
       chartIcon('<path d="M9 4H4v5m11-5h5v5m0 6v5h-5m-6 0H4v-5"/>');
     return '<div class="chart-toolbar"><div class="chart-toolbar-symbol">'+
-      '<span class="chart-ticker-caption" aria-hidden="true">Active ticker</span>'+
       '<div class="chart-symbol-actions">'+
       '<button type="button" class="chart-ticker" data-action="chart-symbol-picker" data-symbol="'+esc(S.symbol)+
       '" aria-label="Change symbol, '+esc(S.symbol)+'" aria-haspopup="dialog"><span class="chart-ticker-name">'+esc(S.symbol)+'</span>'+
@@ -2413,7 +2420,7 @@ async function initApp(){
     if(S.tab==='backtest')mountBacktestCharts();
     saveSettings();
   }
-  const colors={background:'#101515',text:'#a8b7b0',grid:'#23302b',up:'#46d69b',down:'#f08480',yellow:'#e9bd68',blue:'#71b8b3',indicator:'#d69c65'};
+  const colors={background:'#11161c',text:'#aab6c4',grid:'#242d37',up:'#57d8ad',down:'#f1969e',yellow:'#e9bd68',blue:'#91b9ee',indicator:'#dca86a'};
   function newChart(el,height=535,priceScaleWidth=55){
     return createChart(el,{autoSize:true,height,layout:{background:{type:'solid',color:colors.background},textColor:colors.text,fontFamily:'system-ui, sans-serif',fontSize:11,panes:{enableResize:true,separatorColor:'#46534d',separatorHoverColor:'#7a9385'}},grid:{vertLines:{color:colors.grid},horzLines:{color:colors.grid}},crosshair:{mode:0},trackingMode:{exitMode:TrackingModeExitMode.OnNextTap},rightPriceScale:{borderColor:'#304357',visible:true,autoScale:true,minimumWidth:priceScaleWidth},timeScale:{borderColor:'#304357',rightOffset:10,barSpacing:8},handleScale:chartScaleOptions(),handleScroll:{mouseWheel:true,pressedMouseMove:true,horzTouchDrag:true,vertTouchDrag:false}});
   }

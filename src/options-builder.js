@@ -90,7 +90,7 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
   let root, timer, pending, generation = 0;
   let ownerToken = getOptionsDevice(), feed = 'indicative', expirations = [], chain = [], feedVerified = false, nextPoll = 0;
   let message = '', spotSource = '', drag, rollFrom, resize, groupAnchor = null;
-  let docked = false;
+  let docked = false, legEditor = null;
   const chains = new Map();
   const state = {
     symbol:'SPY', price:'', width:'0.15', expiry:'', legs:[], fee:'0', package:'', preset:'',
@@ -124,9 +124,18 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
     pending?.abort();
     pending = null;
   };
+  const tradeExpiry = () => {
+    const first=state.legs[0]?.expiry;
+    return first && state.legs.every(leg=>leg.expiry===first) ? first : null;
+  };
+  const clearPackage = () => { state.package = $('package').value = ''; };
+  function endGesture() {
+    clearTimeout(drag?.hold);
+    drag = null;
+  }
   function resetQuotes() {
     cancel();
-    drag = null;
+    endGesture();
     chain = [];
     chains.clear();
     rollFrom = null;
@@ -175,14 +184,20 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
   function endRequest(current) {
     if (generation === current) pending = null;
   }
-  async function loadChain(expiry, signal) {
+  async function loadChain(expiry, signal, strikes = []) {
+    const spot=numeric(state.price);
+    const width=spot>0 ? Math.min(1,Math.max(Number(state.width),
+      ...strikes.map(strike=>Math.abs(strike/spot-1)+.001))) : state.width;
     return (await request('chain',{
-      symbol:state.symbol,expiry,center:state.price,width:state.width
+      symbol:state.symbol,expiry,center:state.price,width
     },signal)).contracts || [];
   }
   async function refreshChain({discover = false} = {}) {
     if (!ownerToken) return setMessage('Use your quote link to load Alpaca prices.');
-    if (Date.now() < nextPoll) return setMessage('The quote rate limit was reached. Retry after '+usTime(nextPoll)+'.');
+    if (Date.now() < nextPoll) {
+      if(restoreRoll())renderChain();
+      return setMessage('The quote rate limit was reached. Retry after '+usTime(nextPoll)+'.');
+    }
     cancel();
     const current = generation;
     pending = new AbortController();
@@ -202,11 +217,13 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
         renderExpiry();
       }
       if (!state.expiry || !(numeric(state.price) > 0)) {
+        if(restoreRoll())renderChain();
         setMessage(expirations.length ? 'Enter an underlying reference price to load the chain.' :
           'No supported expirations returned for '+state.symbol+'.');
         return;
       }
-      const data = await loadChain(state.expiry,signal);
+      const strikes=rollFrom ? state.legs.filter(leg=>leg.symbol).map(leg=>Number(leg.strike)) : [];
+      const data = await loadChain(state.expiry,signal,strikes);
       if (current !== generation) return;
       chain = data;
       chains.set(state.expiry, data);
@@ -221,7 +238,7 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
       refreshMarks();
     } catch (error) {
       if (current === generation && error.name !== 'AbortError') {
-        chain = [];
+        if(!restoreRoll())chain = [];
         renderChain();
         renderRuler();
         setMessage(error.message);
@@ -268,39 +285,53 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
   }
 
   function selectExpiry(date) {
-    if (date === state.expiry) return;
-    rollFrom ??= state.expiry;
+    const previous=tradeExpiry();
+    if (!date || date===state.expiry&&(!previous||previous===date||rollFrom)) return;
+    const listed=previous && state.legs.some(leg=>leg.symbol);
+    if(listed&&!ownerToken)return setMessage('Connect option quotes to move this listed trade.');
+    rollFrom = listed && previous!==date ? previous : null;
     state.expiry = date;
     chain = [];
+    if(previous&&!listed){
+      state.legs=state.legs.map(leg=>({...leg,expiry:date}));
+      updatePositions();
+      setMessage('Trade moved to '+expiryFormat.format(new Date(date+'T00:00Z'))+'.');
+    }
     renderExpiry();
     renderChain();
-    renderVertical();
     renderRuler();
-    void refreshChain();
+    if(ownerToken)void refreshChain();
+  }
+  function matchingContract(contracts,leg,expiry) {
+    return contracts.find(row=>row.expiry===expiry&&row.type===leg.type&&row.root===leg.root&&
+      Number(row.strike)===Number(leg.strike));
+  }
+  function restoreRoll() {
+    const previous=rollFrom;
+    rollFrom=null;
+    if(!previous||tradeExpiry()!==previous)return false;
+    state.expiry=previous;
+    chain=chains.get(previous)??[];
+    renderExpiry();
+    return true;
   }
   function rollLegs(contracts) {
     const previous = rollFrom;
-    rollFrom = null;
-    if (!previous || previous === state.expiry) return '';
-    let moved = 0, repriced = false, unavailable = 0;
-    state.legs = state.legs.map(leg => {
-      if (leg.expiry !== previous) return leg;
-      if (!leg.symbol) {
-        moved++;
-        return {...leg,expiry:state.expiry};
-      }
-      const row = contracts.find(row => row.type === leg.type && row.root === leg.root && row.strike === Number(leg.strike));
-      if (!row) {
-        unavailable++;
-        return leg;
-      }
-      moved++;
-      repriced = true;
-      return marketLeg(row,leg.side,leg.quantity);
-    });
-    if (repriced) state.package = $('package').value = '';
-    if (moved) renderLegs();
-    return [moved ? moved+' moved to '+state.expiry : '', unavailable ? unavailable+' kept their original date because the contract was unavailable' : ''].filter(Boolean).join(' · ');
+    if (!previous || previous === state.expiry || tradeExpiry()!==previous) {
+      rollFrom=null;
+      return '';
+    }
+    const replacements=state.legs.map(leg=>leg.symbol?matchingContract(contracts,leg,state.expiry):leg);
+    const missing=replacements.reduce((count,row)=>count+Number(!row),0);
+    if(missing){
+      restoreRoll();
+      return 'Trade kept its original expiration. '+missing+' matching '+(missing===1?'strike was':'strikes were')+' unavailable on the selected date.';
+    }
+    rollFrom=null;
+    state.legs=state.legs.map((leg,i)=>leg.symbol?marketLeg(replacements[i],leg.side,leg.quantity):{...leg,expiry:state.expiry});
+    clearPackage();
+    renderLegs();
+    return 'Trade moved to '+expiryFormat.format(new Date(state.expiry+'T00:00Z'))+'.';
   }
   function renderExpiry() {
     $('expiry').innerHTML = expirations.length ? expirations.map(date => option(date,date,date===state.expiry)).join('') :
@@ -318,7 +349,7 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
       '<div class="options-month"><span>'+esc(monthFormat.format(new Date(dates[0]+'T00:00Z')))+'</span><div>'+
       dates.map(date => '<button type="button" data-expiry-day="'+esc(date)+'" aria-label="'+esc(expiryFormat.format(new Date(date+'T00:00Z')))+
         '" aria-pressed="'+(date===state.expiry)+'">'+esc(docked?expiryFormat.format(new Date(date+'T00:00Z')):Number(date.slice(-2)))+'</button>').join('')+'</div></div>').join('') :
-      '<span class="muted">Expirations appear when quotes load. Manual dates are available in Positions.</span>';
+      '<label class="field options-manual-expiry">Expiration date<input data-ob="manual-expiry" type="date" value="'+esc(state.expiry||tradeExpiry()||'')+'"></label>';
     strip.scrollLeft = left;
     strip.scrollTop = top;
     renderVertical();
@@ -341,7 +372,7 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
   }
   const positionPct = (strike,{low,high}) => 7 + 86 * clamp((strike-low)/(high-low),0,1);
   const strikeChip = (leg,i,side) => '<button type="button" class="options-strike-chip '+side+'" data-strike-leg="'+i+
-    '" aria-label="Move leg '+(i+1)+' strike, '+esc(strikeLabel(leg))+'">'+
+    '" aria-label="Move leg '+(i+1)+' strike, '+esc(strikeLabel(leg))+'" aria-haspopup="dialog" title="Hold to edit, or press Enter">'+
     '<span data-flip="'+i+'">'+(side==='buy'?'B':'S')+' · </span><span>'+esc(strikeLabel(leg))+'</span><small>'+esc(leg.expiry?.slice(5) ?? '')+'</small></button>';
 
   function renderRuler(focusIndex) {
@@ -349,6 +380,7 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
     const ruler = $('ruler');
     const domain = rulerDomain();
     $('position-count').textContent = state.legs.length;
+    $('expiry-mode').textContent=state.legs.length>1&&!tradeExpiry()?'Per-leg dates':'';
     if (!domain) {
       ruler.innerHTML = '<div class="options-ruler-empty">Enter an underlying price or add a position to set the strike range.</div>';
       return;
@@ -400,6 +432,7 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
     const leg = state.legs[i];
     if (!leg) return;
     state.legs.splice(i,1);
+    clearPackage();
     if(!state.legs.length)groupAnchor=null;
     setMessage('Removed leg '+(i+1)+' ('+strikeLabel(leg)+').');
     updatePositions();
@@ -450,6 +483,74 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
     }
     updatePositions(restoreFocus ? i : undefined);
   }
+  function openLegEditor(index) {
+    const leg=state.legs[index],dialog=$('leg-editor');
+    if(!leg||dialog.open)return;
+    legEditor={index,leg};
+    const dates=[...new Set([...expirations,leg.expiry].filter(Boolean))].sort();
+    const expiry=leg.symbol && dates.length ?
+      '<select name="expiry" required>'+dates.map(date=>option(date,expiryFormat.format(new Date(date+'T00:00Z')),date===leg.expiry)).join('')+'</select>' :
+      '<input name="expiry" type="date" value="'+esc(leg.expiry)+'" required>';
+    dialog.innerHTML='<form data-ob="leg-edit-form">'+
+      '<header><div><small>'+esc(state.symbol)+'</small><h2 id="leg-edit-title">Edit leg '+(index+1)+'</h2></div>'+
+      '<button type="button" class="chart-icon" data-ob="close-leg-edit" aria-label="Close leg editor">×</button></header>'+
+      '<div class="options-leg-fields">'+
+      '<label class="field">Side<select name="side">'+option('buy','Buy',leg.side==='buy')+option('sell','Sell',leg.side==='sell')+'</select></label>'+
+      '<label class="field">Type<select name="type">'+option('call','Call',leg.type==='call')+option('put','Put',leg.type==='put')+'</select></label>'+
+      '<label class="field">Strike<input name="strike" type="number" min=".01" max="1000000" step="any" value="'+esc(leg.strike)+'" required></label>'+
+      '<label class="field">Expiration'+expiry+'</label>'+
+      '<label class="field">Contracts<input name="quantity" type="number" min="1" max="10000" value="'+esc(leg.quantity)+'" required></label>'+
+      '<label class="field">Entry per unit<input name="entry" type="number" min="0" max="1000000" step="any" value="'+esc(leg.entry)+'"></label>'+
+      '</div><p data-ob="leg-edit-status" role="status"></p>'+
+      '<footer><button type="button" class="btn ghost options-leg-remove" data-ob="remove-edited-leg">Remove leg</button>'+
+      '<button type="submit" class="btn primary">Save leg</button></footer></form>';
+    dialog.showModal();
+  }
+  async function saveLegEditor(event) {
+    const form=event.target;
+    if(form.dataset.ob!=='leg-edit-form')return;
+    event.preventDefault();
+    const editor=legEditor;
+    if(!editor||editor.request)return;
+    const {index,leg}=editor;
+    const fields=Object.fromEntries(new FormData(form));
+    const draft={...leg,...fields,strike:Number(fields.strike),quantity:Number(fields.quantity)};
+    const changedContract=draft.expiry!==leg.expiry||draft.type!==leg.type||draft.strike!==Number(leg.strike);
+    const status=$('leg-edit-status');
+    if(state.legs[index]!==leg)return status.textContent='This leg changed. Reopen the editor to continue.';
+    if(changedContract&&leg.symbol){
+      let row=matchingContract(chains.get(draft.expiry)??[],draft,draft.expiry);
+      if(!row){
+        const request=new AbortController();
+        editor.request=request;
+        form.querySelector('[type=submit]').disabled=true;
+        status.textContent='Loading matching contract…';
+        try{
+          const rows=await loadChain(draft.expiry,request.signal,[draft.strike]);
+          if(legEditor!==editor||request.signal.aborted||!active()||!$('leg-editor').open)return;
+          chains.set(draft.expiry,rows);
+          row=matchingContract(rows,draft,draft.expiry);
+        }catch(error){
+          if(!request.signal.aborted)status.textContent=error.message;
+          return;
+        }finally{
+          editor.request=null;
+          form.querySelector('[type=submit]').disabled=false;
+        }
+      }
+      if(!row)return status.textContent='That strike and type are unavailable on the selected date.';
+      if(state.legs[index]!==leg)return status.textContent='This leg changed. Reopen the editor to continue.';
+      const replacement=marketLeg(row,draft.side,draft.quantity);
+      state.legs[index]={...replacement,entry:draft.entry!==String(leg.entry??'')?draft.entry:replacement.entry};
+    }else{
+      if(changedContract)draft.quote=null;
+      state.legs[index]=draft;
+    }
+    clearPackage();
+    $('leg-editor').close();
+    updatePositions(index);
+    setMessage('Updated leg '+(index+1)+'.');
+  }
   function startDrag(event) {
     if (event.target.closest('[data-flip]')) return;
     const group=event.target.closest('[data-shift-group]');
@@ -467,6 +568,13 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
     const targets = targetsFor(leg,domain);
     drag = {pointer:event.pointerId,i,leg,marker,domain,targets,startX:event.clientX,
       startY:event.clientY,width:(docked?marker.closest('.options-dock-scale').offsetHeight:$('ruler').getBoundingClientRect().width)};
+    const held=drag;
+    drag.hold=setTimeout(()=>{
+      if(drag!==held||!active())return;
+      endGesture();
+      renderRuler();
+      openLegEditor(i);
+    },480);
     $('ruler').setPointerCapture(event.pointerId);
     marker.classList.add('is-dragging');
     event.preventDefault();
@@ -490,14 +598,17 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
       });
       refreshMarks();return;
     }
-    // A vertical gesture may remove a leg only by moving away from the axis.
-    if (!drag.intent && (docked?Math.abs(dy):Math.max(Math.abs(dx),Math.abs(dy))) >= 8)
-      drag.intent = !docked && Math.abs(dy)>Math.abs(dx)*1.5 ? 'vertical' : 'strike';
-    if (drag.intent==='vertical') {
-      const outward = leg.side==='buy' ? -dy : dy;
-      const shift = Math.max(0,outward)*(leg.side==='buy' ? -1 : 1);
+    const along=docked?dy:dx, across=docked?dx:dy;
+    if (!drag.intent && Math.max(Math.abs(dx),Math.abs(dy)) >= 8) {
+      clearTimeout(drag.hold);
+      drag.intent = Math.abs(across)>Math.abs(along)*1.35 ? 'remove' : 'strike';
+    }
+    if (drag.intent==='remove') {
+      const direction=leg.side==='buy'?-1:1;
+      const outward=direction*across;
+      const shift=Math.max(0,outward)*direction;
       marker.classList.toggle('is-swiping',outward>0);
-      marker.style.translate = '0px '+shift+'px';
+      marker.style.translate = docked?shift+'px 0px':'0px '+shift+'px';
       marker.style.opacity = String(Math.max(0.2,1-Math.max(0,outward)/120));
       return;
     }
@@ -518,15 +629,16 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
   function endDrag(event) {
     if (!drag || event.pointerId !== drag.pointer) return;
     if(drag.kind==='group'){
-      const {target,intent}=drag;drag=null;
+      const {target,intent}=drag;endGesture();
       if(event.type==='pointerup'&&intent)return commitGroup(target);
       renderRuler();refreshMarks();return;
     }
     const {i,row,intent,leg,startX,startY,targets} = drag;
     const dx = event.clientX-startX, dy = event.clientY-startY;
-    const outward = leg.side==='buy' ? -dy : dy;
-    drag = null;
-    if (event.type==='pointerup' && intent==='vertical' && outward>40 && outward>Math.abs(dx)*1.5)
+    const across=docked?dx:dy, along=docked?dy:dx;
+    const outward=leg.side==='buy'?-across:across;
+    endGesture();
+    if (event.type==='pointerup' && intent==='remove' && outward>40 && outward>Math.abs(along)*1.35)
       return removeLeg(i);
     if (event.type==='pointerup' && intent==='strike' && !targets.length)
       setMessage('Load contracts for this leg’s expiration to drag its strike.');
@@ -894,6 +1006,14 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
     const flip = event.target.closest('[data-flip]');
     if (flip) return flipLeg(Number(flip.dataset.flip));
     const {ob,remove,chain:chainIndex,side,expiryDay,scenarioView,quickType} = button.dataset;
+    if(button.dataset.strikeLeg!==undefined && event.detail===0)return openLegEditor(Number(button.dataset.strikeLeg));
+    if(ob==='close-leg-edit')return $('leg-editor').close();
+    if(ob==='remove-edited-leg'&&legEditor){
+      const {index,leg}=legEditor;
+      $('leg-editor').close();
+      if(state.legs[index]===leg)removeLeg(index);
+      return;
+    }
     if(button.dataset.verticalAction==='apply')applyVerticalSpread();
     if(button.dataset.verticalAction==='midpoints'){
       const first=verticalRow(state.vertical.strike1),second=verticalRow(state.vertical.strike2);
@@ -1014,7 +1134,7 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
       refreshMarks();
       if (ownerToken) void refreshChain({discover:true});
     }
-    if (ob==='expiry' && event.type==='change') selectExpiry(el.value);
+    if ((ob==='expiry'||ob==='manual-expiry') && event.type==='change') selectExpiry(el.value);
     if (['price','fee','package','width','iv','rate','dividend','shift','preset'].includes(ob) && state[ob] !== el.value) {
       state[ob] = el.value;
       if (ob==='price') {
@@ -1050,7 +1170,7 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
       Object.keys(PRESETS).map(name=>option(name,name,state.preset===name)).join('')+'</select></label>'+
       '<button type="button" class="btn" data-ob="preset-apply">Apply preset</button></div>'+
       '<details class="options-dock-setup" data-ob="dock-setup"><summary>Ticker &amp; presets</summary></details>'+
-      '<div class="options-expirations"><h2>Expiration</h2><div class="options-date-strip" data-ob="expiry-strip" role="group" aria-label="Available expirations"></div></div>'+
+      '<div class="options-expirations"><div class="options-section-title"><h2>Expiration</h2><small data-ob="expiry-mode"></small></div><div class="options-date-strip" data-ob="expiry-strip" role="group" aria-label="Available expirations"></div></div>'+
       '<section class="panel options-vertical" aria-label="Vertical spread builder"><div class="panel-header"><div><h2>Vertical spread builder</h2><p class="section-note">Two listed legs · same expiration · equal contract quantity</p></div><button type="button" class="btn small" data-vertical-action="refresh">Refresh live strikes</button></div>'+
       '<div class="panel-body"><div class="options-vertical-settings">'+
       '<label class="field">Expiration<select data-vertical="expiry" id="vertical-expiry" aria-label="Vertical expiration"></select></label>'+
@@ -1073,7 +1193,8 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
       '<div class="options-vertical-actions"><button type="button" class="btn small" data-vertical-action="midpoints">Use live quote midpoints</button>'+
       '<button type="button" class="btn primary" data-vertical-action="apply">Replace positions with this spread</button></div>'+
       '<p class="section-note">Entry premiums start at the live bid/ask midpoint and remain editable. Max profit, max loss, breakeven and risk/reward use exact expiration intrinsic value and selected entry premiums, including fees. Applying replaces the current Options Builder position and updates the existing Chart Lab P&amp;L overlay.</p></div></section>'+
-      '<div class="options-ruler-head"><h2>Strikes</h2><p class="options-horizontal-hint">Drag the gold price handle to shift all legs · Drag individual legs sideways · Swipe buys up or sells down to remove · Tap B/S to flip</p><p class="options-dock-hint">Drag legs up or down to change strikes. Tap B/S to flip.</p></div>'+
+      '<div class="options-ruler-head"><h2>Strikes</h2><p class="options-horizontal-hint">Drag to move · Swipe away to remove · Hold to edit</p><p class="options-dock-hint">Drag vertically · Swipe outward · Hold to edit</p></div>'+
+      '<div class="options-dock-orders" data-ob="dock-orders"></div>'+
       '<div class="options-quick-add buy" role="group" aria-label="Add buy legs"><button type="button" class="btn small" data-quick-type="call" data-quick-side="buy">+ Buy Call</button>'+
       '<button type="button" class="btn small" data-quick-type="put" data-quick-side="buy">+ Buy Put</button></div>'+
       '<div class="options-strike-workspace"><div data-ob="ruler" class="options-ruler" role="group" aria-label="Strike ruler"></div>'+
@@ -1113,10 +1234,18 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
       '</select></label><button type="button" class="btn" data-ob="refresh-chain">Load chain</button>'+
       '<label class="field">Options feed<select data-ob="feed">'+option('opra','Real-time OPRA',feed==='opra')+
       option('indicative','Indicative',feed==='indicative')+'</select></label></div>'+
-      '<div class="table-wrap options-chain"><table class="data-table"><thead><tr><th>Type</th><th>Strike</th><th>Bid / ask</th><th>Quote time</th><th>IV</th><th>Open interest</th><th></th></tr></thead><tbody data-ob="chain"></tbody></table></div></div>';
+      '<div class="table-wrap options-chain"><table class="data-table"><thead><tr><th>Type</th><th>Strike</th><th>Bid / ask</th><th>Quote time</th><th>IV</th><th>Open interest</th><th></th></tr></thead><tbody data-ob="chain"></tbody></table></div></div>'+
+      '<dialog class="options-leg-editor" data-ob="leg-editor" aria-labelledby="leg-edit-title"></dialog>';
     root.addEventListener('click',action);
     root.addEventListener('input',control);
     root.addEventListener('change',control);
+    root.addEventListener('submit',saveLegEditor);
+    $('leg-editor').addEventListener('close',event=>{
+      if(!event.currentTarget.open){
+        legEditor?.request?.abort();
+        legEditor=null;
+      }
+    });
     const ruler = $('ruler');
     ruler.addEventListener('pointerdown',startDrag);
     ruler.addEventListener('pointermove',moveDrag);
@@ -1124,6 +1253,14 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
     ruler.addEventListener('pointercancel',endDrag);
     ruler.addEventListener('lostpointercapture',endDrag);
     ruler.addEventListener('keydown',keyboardStrike);
+    ruler.addEventListener('contextmenu',event=>{
+      const marker=event.target.closest('[data-strike-leg]');
+      if(!marker)return;
+      event.preventDefault();
+      endGesture();
+      renderRuler();
+      openLegEditor(Number(marker.dataset.strikeLeg));
+    });
     let width = host.clientWidth;
     resize = new ResizeObserver(() => {
       if (!active() || root.clientWidth === width) return;
@@ -1151,11 +1288,17 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
     const setup=$('dock-setup');
     if(docked && toolbar.parentElement!==setup)setup.append(toolbar);
     if(!docked && toolbar.parentElement===setup)setup.before(toolbar);
+    const orders=$('dock-orders'),buy=root.querySelector('.options-quick-add.buy'),sell=root.querySelector('.options-quick-add.sell');
+    if(docked&&buy.parentElement!==orders)orders.append(buy,sell);
+    if(!docked&&buy.parentElement===orders){
+      orders.after(buy);
+      $('ruler').parentElement.after(sell);
+    }
   }
   return {mount,chartPositions,setDocked(enabled,symbol){
     if(!active())return;
     if(docked!==enabled){
-      docked=enabled;drag=null;
+      docked=enabled;endGesture();
       positionDockControls();renderExpiry();renderRuler();refreshMarks();
     }
     if(docked&&!state.legs.length&&state.symbol!==symbol){
@@ -1170,7 +1313,9 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
     clearInterval(timer);
     resize?.disconnect();
     cancel();
-    drag = null;
+    endGesture();
+    legEditor?.request?.abort();
+    legEditor=null;
     root = null;
   }};
 }
