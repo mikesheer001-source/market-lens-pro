@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {chartOptionsPnl,chartOptionsPayoff} from '../src/chart-options-pnl.js';
+import {payoffDateBracket} from '../src/options-payoff-chart.js';
 
 const now=Date.parse('2026-11-27T00:00:00Z');
 const expiry='2026-12-18';
@@ -102,4 +103,16 @@ test('the scenario date reprices the chart curve and supports mixed expirations'
   assert.equal(firstExpiry.mode,'modeled');
   assert.equal(firstExpiry.date,terminal.date);
   assert.ok(Number.isFinite(firstExpiry.pnlAt(110)));
+});
+
+test('anchors exact chart dates and interpolates a payoff between date slots',()=>{
+  const times=['2026-12-18','2026-12-21'];
+  assert.deepEqual(payoffDateBracket(times,Date.parse('2026-12-18')),
+    {start:times[0],end:times[0],fraction:0});
+  assert.deepEqual(payoffDateBracket(times,Date.parse('2026-12-19')),
+    {start:times[0],end:times[1],fraction:1/3});
+  assert.equal(payoffDateBracket(times,Date.parse('2026-12-22')),null);
+  const intraday=Date.parse('2026-12-18T20:00:00Z')/1000;
+  assert.deepEqual(payoffDateBracket([intraday,intraday+7200],(intraday+3600)*1000),
+    {start:intraday,end:intraday+7200,fraction:.5});
 });

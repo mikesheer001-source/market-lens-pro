@@ -18,28 +18,34 @@ export function medianChartPoints(levels,intraday=false){
 // These are whitespace dates, not price bars. Use weekday slots on daily/intraday
 // charts and period starts on weekly/monthly charts, plus the exact contract dates.
 // Intraday future spacing is intentionally condensed to days, not invented minute bars.
-export function medianProjectionTimeline(lastTime,tf,points,tailSlots=0){
-  if(!points.length)return [];
+export function projectionChartSlots(lastTime,tf,end,tailSlots=0){
   const intraday=!['D','W','M'].includes(tf),last=dateMs(lastTime);
   const firstDay=Math.floor(last/dayMs)*dayMs;
-  const end=Math.max(...points.map(p=>expiryMs(p.expiry)));
   if(!Number.isFinite(last)||!Number.isFinite(end))return [];
-  const times=new Map();
-  for(let ms=firstDay;ms<=end;ms+=dayMs){
+  const times=[];
+  const normalEnd=Math.min(end,firstDay+10*366*dayMs);
+  for(let ms=firstDay;ms<=normalEnd;ms+=dayMs){
     const day=new Date(ms),weekday=day.getUTCDay();
     if(tf==='W'?weekday!==1:tf==='M'?day.getUTCDate()!==1:weekday===0||weekday===6)continue;
     const time=projectionTime(ms,intraday);
-    if(dateMs(time)>last)times.set(dateMs(time),time);
+    if(dateMs(time)>last)times.push(time);
   }
-  for(const point of points)times.set(dateMs(point.time),point.time);
   // Extend with whitespace dates, never synthetic candles.
   for(let ms=end+dayMs,remaining=tailSlots;remaining>0;ms+=dayMs){
     const day=new Date(ms),weekday=day.getUTCDay();
     if(tf==='W'?weekday!==1:tf==='M'?day.getUTCDate()!==1:weekday===0||weekday===6)continue;
     const time=projectionTime(ms,intraday);
-    times.set(dateMs(time),time);
+    if(dateMs(time)>last)times.push(time);
     remaining--;
   }
+  return times;
+}
+
+export function medianProjectionTimeline(lastTime,tf,points,tailSlots=0){
+  if(!points.length)return [];
+  const end=Math.max(...points.map(p=>expiryMs(p.expiry)));
+  const times=new Map(projectionChartSlots(lastTime,tf,end,tailSlots).map(time=>[dateMs(time),time]));
+  for(const point of points)times.set(dateMs(point.time),point.time);
   return [...times].sort(([a],[b])=>a-b).map(([,time])=>({time}));
 }
 

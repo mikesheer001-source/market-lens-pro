@@ -1,8 +1,8 @@
 import {createHistoryCache,frameLatest} from './history-cache.js';
-import {createMedianDotLayer} from './options-median-chart.js';
+import {createMedianDotLayer,projectionChartSlots} from './options-median-chart.js';
 import {readChartWorkspace,writeChartWorkspace,chartAlertLevels,chartOptionLevels,matchingTradeMarkers} from './chart-workspace.js';
 import {chartOptionsPayoff,chartOptionsPnl} from './chart-options-pnl.js';
-import {optionsPayoffPrimitive,payoffBandWidth,signedPayoff} from './options-payoff-chart.js';
+import {optionsPayoffPrimitive,payoffBandWidth,payoffDateBracket,payoffDateLabel,signedPayoff} from './options-payoff-chart.js';
 import {readWorkspaceLayout,writeWorkspaceLayout,moveWorkspace} from './workspace-layout.js';
 import {getOptionsDevice, requestOptions} from './options-api.js';
 import {loadOptionsMedians, medianHorizons, loadOptionsProbability, probabilityHorizons, probabilityBands} from './options-median.js';
@@ -15,7 +15,7 @@ import {compilePine, executePine, sweepPine, PineError} from './pine.js';
 import {PINE_EXAMPLES} from './pine-examples.js';
 import {readableBarDate,normalizeStartupPreferences,intradayCacheFresh,intradayFetchDecision} from './intraday-session.js';
 import {availableStrategySignals,evaluateStrategySignals,scanSignalFlips} from './signals.js';
-import {expectedNyseBarDate,scanFreshness,staleReasonForSymbol} from './freshness.js';
+import {expectedNyseBarDate,nyDateAndClock,scanFreshness,staleReasonForSymbol} from './freshness.js';
 import {FIT_COLUMNS,sortUniverseFit,bestUniverseFit,fitAcrossUniverse} from './fit.js';
 import {leaderboardDisplayRows,fitDisplayRows,leaderboardRankingCsv,fitRankingCsv,portfolioRankingCsv} from './ranking-export.js';
 import {fitValidatedAcrossUniverse,NO_VALIDATED_FIT} from './fit-validated.js';
@@ -1527,7 +1527,7 @@ async function initApp(){
       ['pine','Pine plots & shapes','Keep the applied scripts; hide or show their output.'],
       ['alertLevels','Price alert levels','Daily-close thresholds for the active symbol. RSI alerts remain in the alert list.'],
       ['strikes','Options strike levels','Matching builder contract strikes or user-entered assumptions, not quotes.'],
-      ['optionsPnl','Options P&L overlay','Sideways P&L curve on the chart price axis. The Scenario date slider selects a modeled date or expiration payoff. Fresh bid/ask quotes are used for the separate live mark.']
+      ['optionsPnl','Options P&L overlay','The payoff curve follows the Scenario date slider along the chart and ends at expiration. The separate live mark uses fresh bid/ask quotes.']
     ]]
   ];
   function openChartWorkspaceTools(){
@@ -2475,7 +2475,8 @@ async function initApp(){
         '</strong>'+esc(state?.error||'Select a daily timeframe or import timestamped intraday OHLCV. We do not simulate market data.')+'</div>';return;}
     if(S.chart.duplicatePricePane&&!S.chartFullscreen&&S.chartHeight==null)el.style.height='650px';
     chart=newChart(el);
-    chart.timeScale().applyOptions({timeVisible:intradayTf(S.chart.tf),secondsVisible:false});
+    const timeScale=chart.timeScale(),timeframe=S.chart.tf,intraday=intradayTf(timeframe);
+    timeScale.applyOptions({timeVisible:intraday,secondsVisible:false});
     mountPriceAxisTouch(el,chart);
     const baseOptions={priceLineVisible:false,lastValueVisible:true};
     const type=S.chart.style==='line'?LineSeries:S.chart.style==='area'?AreaSeries:S.chart.style==='bars'?BarSeries:CandlestickSeries;
@@ -2506,11 +2507,58 @@ async function initApp(){
     let workspaceLines=[],lastWorkspaceLevels='';
     let activeOptionsPnl=null,activePayoff=null,displayedIndex=b.length-1;
     const latest=b.at(-1);
-    const readPayoff=()=>({payoff:activePayoff,spot:latest.close});
-    const payoffViews=[base,duplicateBase].filter(Boolean).map(series=>{
-      const view=optionsPayoffPrimitive(series,readPayoff);
+    const historyTimes=b.map(bar=>bar.time);
+    let payoffTimeline=null,payoffHorizon=null,payoffTimes=historyTimes,payoffTime=null,payoffBracket=null,lastScenarioKey='';
+    const dateOnAxis=at=>Date.parse(nyDateAndClock(at).date+'T00:00:00Z');
+    const dateX=()=>{
+      if(payoffTime==null)return null;
+      const exact=timeScale.timeToCoordinate(payoffTime);
+      if(exact!=null||!payoffBracket)return exact;
+      const {start,end,fraction}=payoffBracket;
+      const left=timeScale.timeToCoordinate(start),right=timeScale.timeToCoordinate(end);
+      return left==null||right==null?null:left+(right-left)*fraction;
+    };
+    const readPayoff=()=>({payoff:activePayoff,spot:latest.close,dateX});
+    const payoffViews=[base,duplicateBase].filter(Boolean).map((series,index)=>{
+      const view=optionsPayoffPrimitive(series,readPayoff,timeScale,{labelDate:index===0,intraday});
       series.attachPrimitive(view);
       return view;
+    });
+    function syncPayoffTimeline(payoff){
+      const horizon=payoff?.available?dateOnAxis(payoff.expiry):null;
+      if(horizon!==payoffHorizon){
+        payoffHorizon=horizon;
+        const range=timeScale.getVisibleLogicalRange();
+        const slots=horizon==null?[]:projectionChartSlots(latest.time,timeframe,horizon,2);
+        if(!payoffTimeline&&slots.length){
+          payoffTimeline=chart.addSeries(LineSeries,{visible:false,priceLineVisible:false,lastValueVisible:false});
+        }
+        payoffTimeline?.setData(slots.map(time=>({time})));
+        payoffTimes=slots.length?historyTimes.concat(slots):historyTimes;
+        if(range)timeScale.setVisibleLogicalRange(range);
+      }
+      const day=payoff?.available?nyDateAndClock(payoff.date).date:'';
+      payoffTime=day?(intraday?Math.floor(payoff.date/1000):day):null;
+      payoffBracket=day?payoffDateBracket(payoffTimes,intraday?payoff.date:Date.parse(day+'T00:00:00Z')):null;
+      el.dataset.optionsPayoffDate=day;
+    }
+    const revealPayoff=frameLatest(()=>{
+      if(!el.isConnected||!activePayoff?.available)return;
+      const x=dateX(),range=timeScale.getVisibleLogicalRange(),width=timeScale.width();
+      const edge=width-payoffBandWidth(width)-5;
+      if(x==null||!range||edge<=12||x>=12&&x<=edge)return;
+      const barsPerPixel=(range.to-range.from+1)/width;
+      if(x<12){
+        const shift=Math.floor((x-12)*barsPerPixel);
+        timeScale.setVisibleLogicalRange({from:range.from+shift,to:range.to+shift});
+        return;
+      }
+      const shift=Math.ceil((x-edge)*barsPerPixel);
+      const recent=Math.min(30,Math.floor((range.to-range.from)*.25));
+      const from=Math.min(range.from+shift,Math.max(0,historyTimes.length-1-recent));
+      // When expanding the view to keep candles visible, reserve the same pixel width for the curve.
+      const extra=Math.ceil((range.from+shift-from)*(width-edge)/edge);
+      timeScale.setVisibleLogicalRange({from,to:range.to+shift+extra});
     });
     const updateOptionsPnlReadout=()=>{
       const node=$('#options-pnl-readout');
@@ -2525,25 +2573,21 @@ async function initApp(){
       const sign=Number.isFinite(value)?value:mark;
       node.className='chart-options-pnl-readout '+(Number.isFinite(sign)?(sign>=0?'positive':'negative'):'muted');
       node.textContent=[...new Set([scenario,live].filter(Boolean))].join(' · ');
-      node.title='The curve uses the latest chart price and the selected scenario date. The live mark uses current bid/ask quotes.';
+      node.title=activePayoff?.available?'Curve anchored on '+payoffDateLabel(activePayoff.date,true)+
+        '. The dot uses the latest chart price. The live mark uses current bid/ask quotes.':node.textContent;
     };
     refreshWorkspaceOverlays=()=>{
       if(!el.isConnected)return;
       const snapshot=optionsBuilder.chartPositions();
       const alerts=chartTools.alertLevels?chartAlertLevels(S.alerts,S.symbol):[];
       const strikes=chartTools.strikes?chartOptionLevels(snapshot,S.symbol):[];
-      const wasVisible=activePayoff?.available;
       const now=Date.now();
       activeOptionsPnl=chartTools.optionsPnl?chartOptionsPnl(snapshot,S.symbol,[latest],now):null;
       activePayoff=chartTools.optionsPnl?chartOptionsPayoff(snapshot,S.symbol,now):null;
-      if(activePayoff?.available&&!wasVisible)requestAnimationFrame(()=>{
-        if(!el.isConnected||!activePayoff?.available)return;
-        const axes=chart.timeScale(),range=axes.getVisibleLogicalRange(),width=axes.width();
-        const latestX=axes.timeToCoordinate(latest.time),edge=width-payoffBandWidth(width)-12;
-        if(!range||latestX==null||latestX<=edge||latestX>width)return;
-        const shift=Math.ceil((latestX-edge)*(range.to-range.from+1)/width);
-        axes.setVisibleLogicalRange({from:range.from+shift,to:range.to+shift});
-      });
+      syncPayoffTimeline(activePayoff);
+      const scenarioKey=activePayoff?.available?activePayoff.expiry+'|'+snapshot.scenario.time+'|'+activePayoff.mode:'';
+      if(scenarioKey&&scenarioKey!==lastScenarioKey)revealPayoff();
+      lastScenarioKey=scenarioKey;
       for(const view of payoffViews)view.refresh();
       const roots=activePayoff?.breakevens??[];
       el.dataset.optionsPnlStatus=activeOptionsPnl?.status??'off';
@@ -2697,7 +2741,6 @@ async function initApp(){
     chart.subscribeCrosshairMove(param=>updateReadout((param.time==null?undefined:barIndices.get(stamp(param.time)))??b.length-1));
     const viewKey=S.symbol+'|'+S.chart.tf;
     const savedView=S.chartViews[viewKey];
-    const timeScale=chart.timeScale();
     const scale=base.priceScale();
     showRange(180);
     if(savedView?.range&&!S.pendingChartRange){
