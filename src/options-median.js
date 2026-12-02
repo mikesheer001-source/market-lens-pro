@@ -1,19 +1,23 @@
 const dayMs = 86_400_000;
 export const medianHorizons = [{months:6,label:'6M',color:'#7bdac6'}, {months:12,label:'1Y',color:'#f0bd77'}];
 
-function nearbyExpirations(expirations, months, now) {
+function horizonDate(months, now) {
   const target = new Date(now);
   const day = target.getUTCDate();
   target.setUTCDate(1);
   target.setUTCMonth(target.getUTCMonth()+months);
   const lastDay = new Date(Date.UTC(target.getUTCFullYear(),target.getUTCMonth()+1,0)).getUTCDate();
   target.setUTCDate(Math.min(day,lastDay));
-  const candidates = expirations.map(expiry => ({expiry,gap:Math.abs(Date.parse(expiry+'T20:00:00Z')-target.getTime())}))
-    .filter(({expiry,gap}) => Date.parse(expiry+'T20:00:00Z') > now && gap <= 45*dayMs);
-  return candidates.sort((a,b)=>a.gap-b.gap).map(({expiry})=>expiry);
+  return target.getTime();
+}
+const expiryTime = date => Date.parse(date+'T20:00:00Z');
+function nearbyExpirations(expirations, target, now, maxDays=45) {
+  return expirations.map(expiry => ({expiry,time:expiryTime(expiry)}))
+    .filter(({time}) => time>now && Math.abs(time-target)<=maxDays*dayMs)
+    .sort((a,b)=>Math.abs(a.time-target)-Math.abs(b.time-target));
 }
 export function nearestMedianExpiry(expirations,months,now=Date.now()) {
-  return nearbyExpirations(expirations,months,now)[0];
+  return nearbyExpirations(expirations,horizonDate(months,now),now)[0]?.expiry;
 }
 
 function eligibleQuotes(contracts, now, maxSpread, allowZeroBid=false) {
@@ -149,7 +153,7 @@ export async function loadOptionsMedians({request,symbol,rate,signal,now=Date.no
   const spot=listing.underlying?.value;
   if (!(spot>0)) return {levels:[],message:'No Alpaca underlying quote is available.'};
   const results=await Promise.all(medianHorizons.map(async horizon=>{
-    const candidates=nearbyExpirations(listing.expirations??[],horizon.months,now).slice(0,3);
+    const candidates=nearbyExpirations(listing.expirations??[],horizonDate(horizon.months,now),now).slice(0,3).map(({expiry})=>expiry);
     if (!candidates.length) return {...horizon,error:'No listed expiration within 45 days of this horizon'};
     const failures=[];
     let lower=null;
@@ -186,9 +190,15 @@ export async function loadOptionsMedians({request,symbol,rate,signal,now=Date.no
 }
 
 export const probabilityHorizons=[{months:3,label:'3M'},{months:6,label:'6M'},{months:12,label:'1Y'}];
-export const probabilityBands=[{probability:25,color:'#e5a34b'},{probability:50,color:'#4295ff'},{probability:75,color:'#22b88a'}];
+export const probabilityBands=[
+  {probability:10,color:'#ef7f96'}, {probability:25,color:'#e5a34b'}, {probability:50,color:'#4295ff'},
+  {probability:75,color:'#22b88a'}, {probability:90,color:'#c4a1f5'}
+];
+const isTail = ({probability}) => probability===10 || probability===90;
+const isOutOfOrder = rows => rows.some((row,i)=>i>0 && row.price>rows[i-1].price);
+const unordered = row => ({...row,price:undefined,error:'Inconsistent quantile ordering; no reliable estimate'});
 
-// One actual listed expiry per horizon; all three quantiles use the same chain.
+// All quantiles for a horizon use the same listed expiry and chain.
 // A survival probability of p corresponds to a terminal CDF of 1-p.
 export function estimateOptionsProbabilityLevels(contracts,params){
   const levels=probabilityBands.map(band=>{
@@ -197,11 +207,49 @@ export function estimateOptionsProbabilityLevels(contracts,params){
     const estimate=standard.price!=null?standard:evaluateMedian(contracts,p,relaxed);
     return {...band,...estimate,...(estimate.price==null?{error:estimate.error?.replaceAll('50%','requested probability')}:{}),expiry:params.expiry};
   });
-  // Different quote-quality passes can cross; suppress inconsistent levels.
+  // Different quote-quality passes can cross. An inconsistent tail should not
+  // remove otherwise usable interior levels.
   const valid=levels.filter(x=>Number.isFinite(x.price));
-  if(valid.some((x,i)=>i>0&&x.price>valid[i-1].price))
-    return levels.map(x=>({...x,price:undefined,error:'Inconsistent quantile ordering; no reliable estimate'}));
-  return levels;
+  if(!isOutOfOrder(valid))return levels;
+  const interior=valid.filter(row=>!isTail(row));
+  if(isOutOfOrder(interior))return levels.map(unordered);
+  const reference=interior.length?interior:valid;
+  return levels.map(row=>isTail(row)&&reference.some(other=>
+    (row.probability-other.probability)*(row.price-other.price)>0)?unordered(row):row);
+}
+
+function forecastCandidates(expirations, targets, index, now) {
+  const target=targets[index];
+  const start=index>0?(targets[index-1]+target)/2:-Infinity;
+  const end=index+1<targets.length?(target+targets[index+1])/2:Infinity;
+  const nearby=nearbyExpirations(expirations,target,now,index===targets.length-1?90:60)
+    .filter(({time})=>time>start && time<=end);
+  const selected=[];
+  // Sample different weeks first so several daily listings do not crowd out a
+  // nearby monthly contract. Fill unused slots with the closest remaining dates.
+  for(const candidate of nearby){
+    if(selected.every(({time})=>Math.abs(time-candidate.time)>=7*dayMs))selected.push(candidate);
+    if(selected.length===3)break;
+  }
+  return [...selected,...nearby.filter(candidate=>!selected.includes(candidate))].slice(0,3).map(({expiry})=>expiry);
+}
+
+function forecastLiquidity(contracts, spot, now) {
+  // Compare the same near-spot range regardless of how far the chain was fetched.
+  const quotes=eligibleQuotes(contracts.filter(({strike})=>Math.abs(strike/spot-1)<=.20),now,.30);
+  let score=0;
+  for(const {quote,openInterest,openInterestDate} of quotes){
+    const spread=(quote.ask-quote.bid)/((quote.ask+quote.bid)/2);
+    const depth=Math.max(0,Math.min(quote.bidSize??0,quote.askSize??0));
+    const age=now-Date.parse(openInterestDate);
+    const interest=age>=0 && age<=7*dayMs ? Math.max(0,openInterest??0) : 0;
+    score+=(1+Math.log1p(depth)+Math.log1p(interest)/2)/(1+10*spread);
+  }
+  return score/Math.max(8,quotes.length);
+}
+
+function compareForecastChains(a,b) {
+  return a.interior-b.interior || a.priced-b.priced || a.standard-b.standard || a.liquidity-b.liquidity;
 }
 
 export async function loadOptionsProbability({request,symbol,rate,signal,now=Date.now()}){
@@ -209,30 +257,37 @@ export async function loadOptionsProbability({request,symbol,rate,signal,now=Dat
   const spot=listing.underlying?.value;
   if(!(spot>0))return {levels:[],message:'No Alpaca underlying quote is available.'};
   const results=[];
-  for(const horizon of probabilityHorizons){
-    const candidates=nearbyExpirations(listing.expirations??[],horizon.months,now).slice(0,3);
-    let best=null, failure='No listed expiration within 45 days of this horizon', retryAfter;
-    const score=rows=>rows.filter(x=>Number.isFinite(x.price)).length*10+rows.filter(x=>Number.isFinite(x.price)&&x.confidence==='standard').length;
-    const complete=rows=>rows.every(x=>Number.isFinite(x.price)&&x.confidence==='standard');
-    for(const expiry of candidates){
-      for(const width of [.30,.80,.95]){
-        try{
-          const data=await request('chain',{symbol,expiry,center:spot,width},signal);
-          const rows=estimateOptionsProbabilityLevels(data.contracts??[],{spot,expiry,rate,now})
-            .map(x=>({...horizon,...x,range:width}));
-          if(!best||score(rows)>score(best))best=rows;
-          if(complete(rows))break;
-        }catch(error){
-          if(signal?.aborted)throw error;
-          failure=error.message;
-          if(error.status===429)retryAfter=error.retryAfter||60;
-          if([401,403,429].includes(error.status))break;
-        }
+  const targets=probabilityHorizons.map(({months})=>horizonDate(months,now));
+  for(const [index,horizon] of probabilityHorizons.entries()){
+    const candidates=forecastCandidates(listing.expirations??[],targets,index,now);
+    let best=null, failure='No listed expiration near this horizon', retryAfter, blocked=false;
+    const probe=async (expiry,width)=>{
+      try{
+        const {contracts=[]}=await request('chain',{symbol,expiry,center:spot,width},signal);
+        const rows=estimateOptionsProbabilityLevels(contracts,{spot,expiry,rate,now}).map(row=>({...horizon,...row,range:width}));
+        const available=rows.filter(row=>Number.isFinite(row.price));
+        const result={expiry,rows,interior:available.filter(row=>!isTail(row)).length,priced:available.length,
+          standard:available.filter(row=>row.confidence==='standard').length,liquidity:forecastLiquidity(contracts,spot,now)};
+        if(!best || compareForecastChains(result,best)>0)best=result;
+      }catch(error){
+        if(signal?.aborted)throw error;
+        failure=error.message;
+        blocked=[401,403,429].includes(error.status);
+        if(error.status===429)retryAfter=error.retryAfter||60;
       }
-      if(retryAfter||best?.every(x=>Number.isFinite(x.price)))break;
+    };
+    for(const expiry of candidates){
+      await probe(expiry,.30);
+      if(blocked)break;
     }
-    results.push(...(best??probabilityBands.map(b=>({...horizon,...b,expiry:candidates[0],error:failure}))).map(x=>({...x,retryAfter})));
-    if(retryAfter)break;
+    // Compare nearby expiries at the same width, then expand only the best
+    // chain. At most five chain requests per horizon leave room for other tools.
+    for(const width of [.80,.95]){
+      if(!best || blocked || best.standard===probabilityBands.length)break;
+      await probe(best.expiry,width);
+    }
+    results.push(...(best?.rows??probabilityBands.map(b=>({...horizon,...b,expiry:candidates[0],error:failure}))).map(x=>({...x,retryAfter})));
+    if(blocked)break;
   }
   return {levels:results,spot};
 }

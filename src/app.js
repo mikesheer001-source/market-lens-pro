@@ -1212,7 +1212,8 @@ async function initApp(){
     }
     const rows=visible.map(({key,type=key,label,color,value,details})=>{
       const results=isOptionProjection(type)?'<span '+(key==='optionsMedian'?'id="chart-options-median-result" ':'')+
-        'class="chart-options-median-result chart-indicator-value" role="status">No 50/50 dots: waiting for chart data and valid option chain quotes.</span>':
+        'class="chart-options-median-result chart-indicator-value" role="status">'+
+        (type==='optionsProbability'?'Waiting for option chains to estimate forecast levels.':'No 50/50 dots: waiting for chart data and valid option chain quotes.')+'</span>':
         '<span class="chart-indicator-value">'+indicatorValue(type,value,details)+'</span>';
       return '<div class="chart-indicator-row" data-indicator-row="'+key+'" style="--indicator-color:'+color+'">'+
         '<span class="chart-indicator-name">'+esc(label)+'</span>'+
@@ -1245,7 +1246,9 @@ async function initApp(){
         '<label for="chart-indicator-'+field+'">'+esc(average?'Length':label)+
         '<input id="chart-indicator-'+field+'" type="number" name="'+field+'" data-indicator-field="'+field+'" min="'+min+
         '" max="'+max+'" step="'+step+'" required value="'+esc(customAverage?average.length:(instance?.settings??S.chart)[field])+'"/></label>').join('');
-      const note=median?'<p class="chart-median-note">Risk-neutral expiry estimates based on Alpaca Indicative quotes. The indicator automatically loads chains on an approved browser; changing the rate alone cannot produce a median. Tap a level for quote quality or failure reasons.</p>'+
+      const note=median?'<p class="chart-median-note">'+(type==='optionsProbability'?
+        'Risk-neutral chances of finishing above each price, based on Alpaca Indicative quotes. Each horizon compares nearby listed expiries for reliable levels and options liquidity. The chart displays the selected expiry date.':
+        'Risk-neutral expiry estimates based on Alpaca Indicative quotes. The indicator automatically loads chains on an approved browser; changing the rate alone cannot produce a median. Tap a level for quote quality or failure reasons.')+'</p>'+
         '<p class="chart-median-note" id="options-median-refresh-status" role="status">'+esc(medianStatuses.get(key)||'Waiting for chart data.')+'</p>':'';
       dialog.innerHTML=header+'<form id="indicator-settings-'+key+'" data-indicator-key="'+key+'">'+
         '<div class="chart-indicator-fields">'+inputs+'</div>'+note+'<div class="chart-dialog-actions">'+
@@ -1259,7 +1262,8 @@ async function initApp(){
         '<span>'+esc(label)+'</span><span aria-hidden="true"'+(active?' class="chart-indicator-added"':'')+'>'+
         (active?'Add another':'+')+'</span></button>';
       const choices=repeatableIndicators.map(type=>choose('indicator-add',type,
-        type==='optionsProbability'?'Options Probability Forecast (25/50/75%)':type==='optionsMedian'?'Options 50/50 levels':indicatorLabel(type,S.chart),
+        type==='optionsProbability'?'Options Probability Forecast ('+probabilityBands.map(band=>band.probability).join('/')+'%)':
+          type==='optionsMedian'?'Options 50/50 levels':indicatorLabel(type,S.chart),
         indicatorColors[type]||'#7bdac6',activeTypes.includes(type))).join('');
       const averages=movingAverages(S.chart);
       const averageChoices=['ema','sma'].map(type=>choose('indicator-add-average',type,type.toUpperCase(),
@@ -1362,7 +1366,7 @@ async function initApp(){
   }
   const optionsMedianCache = new Map();
   const refreshOptionsMedian=new Map(),medianStatuses=new Map();
-  const noMedianQuotes='No 50/50 dots: options quote access is not enabled in this browser. Open your existing Options Builder quote link, then return to Chart Lab. Indicative quotes also require browser approval.';
+  const noOptionsQuotes='options quote access is not enabled in this browser. Open your existing Options Builder quote link, then return to Chart Lab. Indicative quotes also require browser approval.';
   function medianStatus(id,message){
     medianStatuses.set(id,message);
     const dialog=$('#chart-indicator-dialog');
@@ -1374,6 +1378,7 @@ async function initApp(){
     const panel=$('[data-indicator-row="'+id+'"] .chart-options-median-result');
     if(!panel)return ()=>{};
     const forecast=type==='optionsProbability';
+    const unavailablePrefix=forecast?'No probability levels: ':'No 50/50 dots: ';
     const symbol=S.symbol, worker=S.apiBaseUrl, rate=Number(forecast?settings.optionsProbabilityRate:settings.optionsMedianRate)/100;
     let controller, active=true, hasLevels=false, retryAt=0, nextAt=0, expanded='';
     const key=JSON.stringify([symbol,rate,worker,type]);
@@ -1401,7 +1406,8 @@ async function initApp(){
         for(const band of probabilityBands){
           dotLayer.set(id+'-'+band.probability,valid.filter(x=>x.probability===band.probability));
         }
-        const summary=message||valid.length+' of 9 probability levels available · risk-neutral chance of finishing above each price.';
+        const total=probabilityHorizons.length*probabilityBands.length;
+        const summary=message||valid.length+' of '+total+' probability levels available · risk-neutral chance of finishing above each price.';
         medianStatus(id,summary);
         const rowsHtml=probabilityHorizons.map(h=>{
           const rows=levels.filter(x=>x.label===h.label);
@@ -1412,7 +1418,9 @@ async function initApp(){
             const detail=estimate?.error||(estimate?.confidence==='lower'?(estimate.sensitivityBounded?'Low confidence · bid/ask crossing bounds':'Low confidence · midpoint bracket only'):'Risk-neutral probability quantile');
             return '<span class="chart-options-median-level" style="--level-color:'+band.color+'" title="'+esc(detail)+'"><strong>'+band.probability+'%</strong> '+price+'</span>';
           }).join('');
-          return '<span class="chart-options-median-level" style="--level-color:var(--muted)" title="'+esc(rows.map(x=>x.error).filter(Boolean).join(' · '))+'"><strong>'+h.label+'</strong> '+esc(expiry)+'</span>'+cells;
+          const reason=[...new Set(rows.map(x=>x.error).filter(Boolean))].join(' · ');
+          return '<span class="chart-options-probability-expiry"><span class="chart-options-median-level" style="--level-color:var(--muted)" title="'+
+            esc(reason||'Selected listed expiration')+'"><strong>'+h.label+'</strong> '+esc(expiry)+'</span>'+cells+'</span>';
         }).join('');
         panel.innerHTML='<span class="chart-options-median-status">'+esc(summary)+'</span>'+rowsHtml+shortcut;
         return;
@@ -1438,9 +1446,9 @@ async function initApp(){
     };
     const load=async (force=false)=>{
       if(!active||(!force&&document.hidden))return;
-      if(!modeSymbol(symbol)){unavailable('No 50/50 dots: select a loaded optionable ticker.');return;}
+      if(!modeSymbol(symbol)){unavailable(unavailablePrefix+'select a loaded optionable ticker.');return;}
       const token=getOptionsDevice();
-      if(!token){unavailable(noMedianQuotes);return;}
+      if(!token){unavailable(unavailablePrefix+noOptionsQuotes);return;}
       if(controller){if(force)medianStatus(id,'Loading option chains…');return;}
       if(Date.now()<retryAt){if(force)medianStatus(id,'Quote rate limit reached. Retry after '+clock.format(retryAt)+'.');return;}
       const current=optionsMedianCache.get(key);
@@ -1465,7 +1473,7 @@ async function initApp(){
       }catch(error){
         if(!signal.aborted&&active){
           if(error.status===429)retryAt=Date.now()+error.retryAfter*1_000;
-          unavailable('No 50/50 dots: '+error.message);
+          unavailable(unavailablePrefix+error.message);
         }
       }finally{
         controller=null;
