@@ -284,6 +284,11 @@ test('the chart dock rolls same-expiry trades together and supports touch editin
   await expect(choose(missing)).toHaveAttribute('aria-pressed','true');
   await expect(legDate(1)).toHaveValue(next);
   await expect(legDate(2)).toHaveValue(next);
+  await expect(dock.locator('[data-active-expiry]')).toHaveCount(0);
+  await dock.getByRole('button',{name:'Buy Call',exact:true}).click();
+  await expect(legDate(3)).toHaveValue(next);
+  await expect(dock.locator('[data-active-expiry]')).toHaveCount(0);
+  await dock.getByRole('button',{name:'Remove leg 3',exact:true}).click();
 
   const cdp=await page.context().newCDPSession(page);
   await cdp.send('Emulation.setTouchEmulationEnabled',{enabled:true,maxTouchPoints:1});
@@ -304,6 +309,7 @@ test('the chart dock rolls same-expiry trades together and supports touch editin
   await expect(legDate(1)).toHaveValue(next);
   await expect(legDate(2)).toHaveValue(far);
   await expect(dock.locator('[data-ob=expiry-mode]')).toHaveText('Per-leg dates');
+  await expect(dock.locator('[data-active-expiry]')).toHaveCount(2);
   await choose(first).click();
   await expect(dock.locator('[data-ob=status]')).toContainText('4 contracts');
   await expect(legDate(1)).toHaveValue(next);
@@ -320,6 +326,7 @@ test('the chart dock rolls same-expiry trades together and supports touch editin
   await swipe(-54);
   await expect(dock.locator('[data-ob=position-count]')).toHaveText('1');
   await expect(legDate(1)).toHaveValue(far);
+  await expect(dock.locator('[data-active-expiry]')).toHaveCount(0);
 });
 
 test('tapping B/S on a chip flips buy to sell and flips debit to credit', async ({page}) => {

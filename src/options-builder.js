@@ -152,6 +152,7 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
     const first=state.legs[0]?.expiry;
     return first && state.legs.every(leg=>leg.expiry===first) ? first : null;
   };
+  const newLegExpiry = () => tradeExpiry() || state.expiry || manualExpiry(30);
   const clearPackage = () => { state.package = $('package').value = ''; };
   function endGesture() {
     clearTimeout(drag?.hold);
@@ -482,11 +483,11 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
     }
   }
   function expirationColors(){
-    return new Map([...new Set(state.legs.map(leg=>leg.expiry).filter(Boolean))].sort()
-      .map((date,i)=>[date,EXPIRY_COLORS[i]]));
+    const dates=[...new Set(state.legs.map(leg=>leg.expiry).filter(Boolean))].sort();
+    return new Map(dates.length>1?dates.map((date,i)=>[date,EXPIRY_COLORS[i]]):[]);
   }
-  function applyExpirationColors(){
-    const strip=$('expiry-strip'),colors=expirationColors();
+  function applyExpirationColors(colors=expirationColors()){
+    const strip=$('expiry-strip');
     const key=[...colors.keys()].join(',');
     if(strip.dataset.colors===key)return;
     strip.dataset.colors=key;
@@ -532,16 +533,16 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
     $('strike-zoom').disabled=!domain;
     $('strike-zoom').setAttribute('aria-valuetext',rulerView.zoom+'×');
     $('ruler-reset').disabled=!domain;
-    applyExpirationColors();
+    const colors=expirationColors();
+    applyExpirationColors(colors);
     renderFavorites();
-    $('expiry-mode').textContent=state.legs.length>1&&!tradeExpiry()?'Per-leg dates':'';
+    $('expiry-mode').textContent=colors.size?'Per-leg dates':'';
     if (!domain) {
       ruler.innerHTML = '<div class="options-ruler-empty">Enter an underlying price or add a position to set the strike range.</div>';
       return;
     }
     const {low,high} = domain;
     const spot = numeric(state.price), anchor = strategyAnchor();
-    const colors=expirationColors();
     const visible = state.legs.map((leg,i)=>({leg,i})).filter(({leg}) => inRuler(Number(leg.strike),domain));
     const allValid=state.legs.length&&state.legs.every(leg=>numeric(leg.strike)>0);
     const groupHandle=anchor>0&&allValid?'<button type="button" class="options-group-handle" data-shift-group style="--strike-x:'+
@@ -1024,7 +1025,7 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
     state.legs.push(leg);
     updatePositions();
   }
-  function manualLeg({side='buy',type='call',strike,expiry=state.expiry || manualExpiry(30),quantity=1} = {}) {
+  function manualLeg({side='buy',type='call',strike,expiry=newLegExpiry(),quantity=1} = {}) {
     return {side,type,strike:strike ?? numeric(state.price) ?? '',expiry,quantity,entry:'',
       root:index(state.symbol)? state.symbol : '',multiplier:100};
   }
@@ -1336,9 +1337,11 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
     }
     if (quickType) {
       const spot = numeric(state.price);
-      const row = spot > 0 && nearestStrike(chain.filter(row => row.type===quickType),spot);
+      // The highlighted date can be a pending or unsuccessful roll.
+      const expiry=newLegExpiry();
+      const row=spot>0&&nearestStrike(contractsFor({expiry}).filter(row=>row.type===quickType&&row.expiry===expiry),spot);
       const side = button.dataset.quickSide === 'sell' ? 'sell' : 'buy';
-      addLeg(row ? marketLeg(row,side) : {...manualLeg({side,type:quickType}),
+      addLeg(row ? marketLeg(row,side) : {...manualLeg({side,type:quickType,expiry}),
         resolveQuote:Boolean(ownerToken&&spot>0),awaitingEntry:true});
       if (!row) $('positions').open = true;
     }
@@ -1364,7 +1367,13 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
       updatePositions();
     }
     if (remove !== undefined) removeLeg(Number(remove));
-    if (chainIndex !== undefined && chain[chainIndex]) addLeg(marketLeg(chain[chainIndex],side));
+    const contract=chain[chainIndex],expiry=tradeExpiry();
+    if(contract){
+      if(expiry&&contract.expiry!==expiry)return setMessage(
+        'The trade still uses '+expiryFormat.format(new Date(expiry+'T00:00Z'))+
+        '. Choose that expiration to add a leg, or edit an individual leg to split dates.');
+      addLeg(marketLeg(contract,side));
+    }
   }
   function control(event) {
     const el = event.target;
