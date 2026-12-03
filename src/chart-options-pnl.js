@@ -57,7 +57,8 @@ export function chartOptionsPayoff(snapshot,symbol,now=Date.now()){
   const pnlAt=price=>exact?expiryPnl(legs,price,debit):scenarioPnl(legs,price,date,debit,model);
   const breakevens=exact?expirationBreakevens(legs,debit):[];
   const knots=[...legs.map(leg=>leg.strike),...breakevens];
-  return {available:true,mode:exact?'expiry':'modeled',date,expiry,pnlAt,breakevens,knots};
+  const tailDirection=Math.sign(legs.reduce((total,leg)=>total+(leg.type==='call'?units(leg):0),0));
+  return {available:true,tailDirection,mode:exact?'expiry':'modeled',date,expiry,pnlAt,breakevens,knots};
 }
 
 /** Quote-verified expiration payoff and current bid/ask liquidation P&L. */

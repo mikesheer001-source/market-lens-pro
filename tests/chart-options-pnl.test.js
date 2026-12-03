@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {chartOptionsPnl,chartOptionsPayoff} from '../src/chart-options-pnl.js';
-import {payoffDateBracket} from '../src/options-payoff-chart.js';
+import {optionsPayoffPrimitive,payoffDateBracket} from '../src/options-payoff-chart.js';
 
 const now=Date.parse('2026-11-27T00:00:00Z');
 const expiry='2026-12-18';
@@ -115,4 +115,31 @@ test('anchors exact chart dates and interpolates a payoff between date slots',()
   const intraday=Date.parse('2026-12-18T20:00:00Z')/1000;
   assert.deepEqual(payoffDateBracket([intraday,intraday+7200],(intraday+3600)*1000),
     {start:intraday,end:intraday+7200,fraction:.5});
+});
+
+test('shortens unbounded payoff tails and draws a continuation arrow in the payoff color',()=>{
+  const snapshot=position();
+  const arrows=payoff=>{
+    const strokes=[];
+    const context={
+      save(){},restore(){},fillText(){},fillRect(){},measureText(){return {width:12};},
+      beginPath(){this.path=[];},moveTo(x,y){this.path.push([x,y]);},lineTo(x,y){this.path.push([x,y]);},
+      stroke(){if(this.lineWidth===2)strokes.push({color:this.strokeStyle,path:this.path});}
+    };
+    const series={priceToCoordinate:price=>500-price,coordinateToPrice:y=>500-y};
+    const layer=optionsPayoffPrimitive(series,()=>({payoff,spot:0,dateX:()=>50}),{});
+    layer.paneViews()[0].renderer().draw({useMediaCoordinateSpace:draw=>
+      draw({context,mediaSize:{width:800,height:437}})});
+    return strokes;
+  };
+  assert.deepEqual(arrows(chartOptionsPayoff(snapshot,'SPY',now)),[]);
+  for(const [side,direction,color] of [['buy',1,'#49d79d'],['sell',-1,'#f08b82']]){
+    const leg={...snapshot.legs[0],side};
+    const payoff=chartOptionsPayoff({...snapshot,legs:[leg]},'SPY',now);
+    assert.equal(payoff.tailDirection,direction);
+    const [arrow]=arrows(payoff);
+    assert.equal(arrow.color,color);
+    assert.equal(arrow.path.length,3);
+    assert.ok(arrow.path[1][1]>380,'draw the tip near the breakeven, well below the top of the chart');
+  }
 });

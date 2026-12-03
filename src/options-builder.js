@@ -1,3 +1,4 @@
+import {favoriteTrade,favoriteExpirations,matchFavoriteLegs} from './options-favorites.js';
 import {MAX_LEGS, PRESETS, boxRate, expirationTime, expiryPnl, expiryStats, initialDebit,
   netGreeks, quoteEstimates, scenarioPnl, optionsScenarioDate} from './options-payoff.js';
 import {nearestStrike, strikeDomain, strikeTargets, groupStrikeTargets} from './options-strike-ruler.js';
@@ -5,6 +6,8 @@ import {verticalSpreadMetrics} from './options-vertical.js';
 import {OPTIONS_DEVICE_KEY, OPTIONS_QUOTE_MAX_AGE_MS, getOptionsDevice, optionsApiUrl, requestOptions} from './options-api.js';
 
 const DAY = 86_400_000;
+const FAVORITES_KEY = 'market-lens-options-favorites-v1';
+const EXPIRY_COLORS=['#72d5c5','#f3ba76','#b6a5f4','#f19bb8','#8abbf8','#c4d888','#eea48d','#aad2f0'];
 const PENDING_KEY = 'market-lens-options-device-pending-v1';
 const devicePattern = /^[a-f0-9]{64}$/;
 export const optionsApprovalLink = () => new URLSearchParams(location.hash.slice(1)).get('options-setup');
@@ -105,6 +108,12 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
   let message = '', spotSource = '', drag, rollFrom, resize, groupAnchor = null;
   let docked = false, legEditor = null;
   const chains = new Map();
+  const rulerView={center:null,zoom:1};
+  let favorites=[],loadedFavorite=null;
+  try{
+    const stored=JSON.parse(localStorage.getItem(FAVORITES_KEY));
+    if(Array.isArray(stored))favorites=stored.filter(item=>item?.id&&item.name&&Array.isArray(item.template)&&item.template.length);
+  }catch{}
   const state = {
     symbol:'SPY', price:'', width:'0.15', expiry:'', legs:[], fee:'0', package:'', preset:'',
     iv:'25', shift:'0', rate:'4', dividend:'0', focus:50, time:100, chartRange:18, view:'graph',
@@ -146,6 +155,7 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
   const clearPackage = () => { state.package = $('package').value = ''; };
   function endGesture() {
     clearTimeout(drag?.hold);
+    if(drag?.kind==='pan')$('ruler').classList.remove('is-panning');
     drag = null;
   }
   function cancelQuotes() {
@@ -445,6 +455,7 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
       return;
     }
     strip.dataset.layout=layout;
+    delete strip.dataset.colors;
     const left = strip.scrollLeft, top = strip.scrollTop;
     const hadFocus = strip.contains(document.activeElement);
     const groups = new Map();
@@ -458,6 +469,7 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
       dates.map(date => '<button type="button" data-expiry-day="'+esc(date)+'" aria-label="'+esc(expiryFormat.format(new Date(date+'T00:00Z')))+
         '" aria-pressed="'+(date===state.expiry)+'">'+esc(docked?expiryDayFormat.format(new Date(date+'T00:00Z')):Number(date.slice(-2)))+'</button>').join('')+'</div></div>').join('') :
       '<label class="field options-manual-expiry">Expiration date<input data-ob="manual-expiry" type="date" value="'+esc(state.expiry||tradeExpiry()||'')+'"></label>';
+    applyExpirationColors();
     strip.scrollLeft = left;
     strip.scrollTop = top;
     renderVertical();
@@ -469,25 +481,59 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
       if (docked && (chip.top < bounds.top || chip.bottom > bounds.bottom)) strip.scrollTop += chip.top - bounds.top;
     }
   }
+  function expirationColors(){
+    return new Map([...new Set(state.legs.map(leg=>leg.expiry).filter(Boolean))].sort()
+      .map((date,i)=>[date,EXPIRY_COLORS[i]]));
+  }
+  function applyExpirationColors(){
+    const strip=$('expiry-strip'),colors=expirationColors();
+    const key=[...colors.keys()].join(',');
+    if(strip.dataset.colors===key)return;
+    strip.dataset.colors=key;
+    for(const button of strip.querySelectorAll('[data-expiry-day]')){
+      const color=colors.get(button.dataset.expiryDay);
+      button.style.setProperty('--expiry-color',color||'');
+      button.toggleAttribute('data-active-expiry',Boolean(color));
+    }
+  }
   function strategyAnchor() {
     const strikes=state.legs.map(leg=>numeric(leg.strike)).filter(value=>value>0);
     return groupAnchor ?? (numeric(state.price)>0?numeric(state.price):strikes.length?strikes.reduce((sum,n)=>sum+n,0)/strikes.length:null);
   }
-  function rulerDomain() {
+  function defaultRulerDomain() {
     const strikes=state.legs.map(leg=>numeric(leg.strike)).filter(value=>value>0);
     const anchor=strategyAnchor();if(anchor>0)strikes.push(anchor);
     return strikeDomain(numeric(state.price),strikes,chain);
   }
+  function rulerDomain() {
+    const base=defaultRulerDomain();
+    if(!base)return null;
+    const span=Math.min(999_999,(base.high-base.low)/rulerView.zoom);
+    const center=rulerView.center??(base.low+base.high)/2;
+    const low=clamp(center-span/2,.01,1e6-span);
+    return {low,high:low+span};
+  }
+  const inRuler=(strike,{low,high})=>strike>=low&&strike<=high;
+  function resetRuler(){
+    rulerView.center=null;
+    rulerView.zoom=1;
+    $('strike-zoom').value=1;
+  }
   const positionPct = (strike,{low,high}) => 7 + 86 * clamp((strike-low)/(high-low),0,1);
-  const strikeChip = (leg,i,side) => '<button type="button" class="options-strike-chip '+side+'" data-strike-leg="'+i+
+  const strikeChip = (leg,i,side,color) => '<button type="button" class="options-strike-chip '+side+'" data-strike-leg="'+i+
     '" aria-label="Move leg '+(i+1)+' strike, '+esc(strikeLabel(leg))+'" aria-haspopup="dialog" title="Hold to edit, or press Enter">'+
-    '<span data-flip="'+i+'">'+(side==='buy'?'B':'S')+' · </span><span>'+esc(strikeLabel(leg))+'</span><small>'+esc(leg.expiry?.slice(5) ?? '')+'</small></button>';
+    '<span data-flip="'+i+'">'+(side==='buy'?'B':'S')+' · </span><span>'+esc(strikeLabel(leg))+'</span><small'+(color?' style="--expiry-color:'+color+'"':'')+'>'+esc(leg.expiry?.slice(5) ?? '')+'</small></button>';
 
   function renderRuler(focusIndex) {
-    if (drag) return;
+    if (drag&&drag.kind!=='pan') return;
     const ruler = $('ruler');
     const domain = rulerDomain();
     $('position-count').textContent = state.legs.length;
+    $('strike-zoom').disabled=!domain;
+    $('strike-zoom').setAttribute('aria-valuetext',rulerView.zoom+'×');
+    $('ruler-reset').disabled=!domain;
+    applyExpirationColors();
+    renderFavorites();
     $('expiry-mode').textContent=state.legs.length>1&&!tradeExpiry()?'Per-leg dates':'';
     if (!domain) {
       ruler.innerHTML = '<div class="options-ruler-empty">Enter an underlying price or add a position to set the strike range.</div>';
@@ -495,15 +541,21 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
     }
     const {low,high} = domain;
     const spot = numeric(state.price), anchor = strategyAnchor();
-    const visible = state.legs.map((leg,i)=>({leg,i})).filter(({leg}) => numeric(leg.strike) > 0);
+    const colors=expirationColors();
+    const visible = state.legs.map((leg,i)=>({leg,i})).filter(({leg}) => inRuler(Number(leg.strike),domain));
+    const allValid=state.legs.length&&state.legs.every(leg=>numeric(leg.strike)>0);
+    const groupHandle=anchor>0&&allValid?'<button type="button" class="options-group-handle" data-shift-group style="--strike-x:'+
+      positionPct(anchor,domain)+'%" aria-label="Move all option strikes" title="Drag to shift all legs together">'+
+      '<span aria-hidden="true">'+(docked?'↕':'↔')+'</span><span data-group-value>'+esc(shortPrice.format(anchor))+'</span></button>':'';
+    const panAttributes=' data-strike-pan tabindex="0" aria-label="Pan strike ruler with arrow keys"';
     const ticks = Array.from({length:7},(_,i) => low+(high-low)*i/6).map((value,i) =>
       '<span class="options-tick'+(i%2?' options-tick-minor':'')+'" style="--strike-x:'+positionPct(value,domain)+'%">'+
       esc(shortPrice.format(value))+'</span>').join('');
-    const spotMarker=spot>0?'<span class="options-strike-spot" style="--strike-x:'+positionPct(spot,domain)+'%" title="'+esc('Underlying '+dollars(spot))+'"></span>':'';
+    const spotMarker=inRuler(spot,domain)?'<span class="options-strike-spot" style="--strike-x:'+positionPct(spot,domain)+'%" title="'+esc('Underlying '+dollars(spot))+'"></span>':'';
     if(docked){
       const markers=visible.map(({leg,i})=>'<div class="options-dock-marker '+leg.side+'" style="--strike-x:'+
-        positionPct(Number(leg.strike),domain)+'%">'+strikeChip(leg,i,leg.side)+'</div>').join('');
-      ruler.innerHTML='<div class="options-dock-scale">'+ticks+spotMarker+markers+'</div>';
+        positionPct(Number(leg.strike),domain)+'%">'+strikeChip(leg,i,leg.side,colors.get(leg.expiry))+'</div>').join('');
+      ruler.innerHTML='<div class="options-dock-scale"'+panAttributes+'>'+ticks+spotMarker+markers+groupHandle+'</div>';
       if(focusIndex!=null)ruler.querySelector('[data-strike-leg="'+focusIndex+'"]')?.focus({preventScroll:true});
       return;
     }
@@ -519,13 +571,11 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
       if (lane < 0) lane = occupied.push([])-1;
       occupied[lane].push(center);
       markers[side].push('<div class="options-strike-marker" style="--strike-x:'+x+'%;--strike-lane:'+lane+'">'+
-        strikeChip(leg,i,side)+'</div>');
+        strikeChip(leg,i,side,colors.get(leg.expiry))+'</div>');
     }
     ruler.innerHTML = '<div class="options-strike-scale">'+
       '<div class="options-strike-lanes buy" style="--ruler-lanes:'+lanes.buy.length+'">'+markers.buy.join('')+'</div>'+
-      '<div class="options-strike-axis">'+ticks+
-      spotMarker+
-      (anchor>0&&visible.length===state.legs.length&&visible.length?'<button type="button" class="options-group-handle" data-shift-group style="--strike-x:'+positionPct(anchor,domain)+'%" aria-label="Move all option strikes" title="Drag to shift all legs together; arrow keys also work"><span aria-hidden="true">↔</span> <span data-group-value>'+esc(shortPrice.format(anchor))+'</span></button>':'')+
+      '<div class="options-strike-axis"'+panAttributes+'>'+ticks+spotMarker+groupHandle+
       '</div><div class="options-strike-lanes sell" style="--ruler-lanes:'+lanes.sell.length+'">'+markers.sell.join('')+'</div></div>';
     if (focusIndex != null) ruler.querySelector('[data-strike-leg="'+focusIndex+'"]')?.focus({preventScroll:true});
   }
@@ -560,7 +610,9 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
     return strikeTargets(leg,contractsFor(leg),domain);
   }
   function groupTargets(domain,anchor) {
-    return groupStrikeTargets(state.legs,contractsFor,domain,anchor);
+        const span=domain.high-domain.low;
+    return groupStrikeTargets(state.legs,contractsFor,
+      {low:Math.max(.01,Math.min(domain.low,anchor-span/2)),high:Math.max(domain.high,anchor+span/2)},anchor);
   }
   function groupPreview(target,legs=state.legs) {
     return legs.map((leg,i)=>changedLeg(leg,target.rows[i]));
@@ -664,22 +716,33 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
     setMessage('Updated leg '+(index+1)+'.');
   }
   function startDrag(event) {
-    if (event.target.closest('[data-flip]')) return;
+    if (drag||event.button!==0||event.target.closest('[data-flip]')) return;
+    const track=event.target.closest('[data-strike-pan]');
+    const measure=()=>docked?track.offsetHeight:$('ruler').getBoundingClientRect().width;
     const group=event.target.closest('[data-shift-group]');
     if(group&&!drag&&(event.pointerType!=='mouse'||event.button===0)){
       const domain=rulerDomain(),anchor=strategyAnchor();
       drag={kind:'group',pointer:event.pointerId,domain,anchor,targets:groupTargets(domain,anchor),
-        legs:state.legs.slice(),marker:group,startX:event.clientX,startY:event.clientY,width:$('ruler').getBoundingClientRect().width};
+        legs:state.legs.slice(),marker:group,startX:event.clientX,startY:event.clientY,width:measure()};
       $('ruler').setPointerCapture(event.pointerId);
       group.classList.add('is-dragging');event.preventDefault();return;
     }
     const marker = event.target.closest('[data-strike-leg]');
-    if (!marker || drag || event.button !== 0) return;
+    if(!marker){
+      if(!track)return;
+      const domain=rulerDomain();
+      drag={kind:'pan',pointer:event.pointerId,domain,width:measure(),startX:event.clientX,startY:event.clientY,
+        previousCenter:rulerView.center};
+      $('ruler').setPointerCapture(event.pointerId);
+      $('ruler').classList.add('is-panning');
+      event.preventDefault();
+      return;
+    }
     const i = Number(marker.dataset.strikeLeg);
     const leg = state.legs[i], domain = rulerDomain();
     const targets = targetsFor(leg,domain);
     drag = {pointer:event.pointerId,i,leg,marker,domain,targets,startX:event.clientX,
-      startY:event.clientY,width:(docked?marker.closest('.options-dock-scale').offsetHeight:$('ruler').getBoundingClientRect().width)};
+      startY:event.clientY,width:docked?marker.closest('.options-dock-scale').offsetHeight:measure()};
     const held=drag;
     drag.hold=setTimeout(()=>{
       if(drag!==held||!active())return;
@@ -695,10 +758,16 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
     if (!drag || event.pointerId !== drag.pointer) return;
     const {startX,startY,width,leg,domain,targets,marker} = drag;
     const dx = event.clientX-startX, dy = event.clientY-startY;
+    if(drag.kind==='pan'){
+      const shift=(docked?dy:-dx)/Math.max(1,width*.86)*(domain.high-domain.low);
+      rulerView.center=clamp((domain.high+domain.low)/2+shift,.01,1e6);
+      renderRuler();
+      return;
+    }
     if(drag.kind==='group'){
-      if(!drag.intent&&Math.max(Math.abs(dx),Math.abs(dy))>=5)drag.intent=Math.abs(dy)>Math.abs(dx)*1.5?'vertical':'horizontal';
+      if(!drag.intent&&Math.max(Math.abs(dx),Math.abs(dy))>=5)drag.intent=docked||Math.abs(dy)>Math.abs(dx)*1.5?'vertical':'horizontal';
       if(!drag.intent)return;
-      const shift=drag.intent==='vertical'?-dy:dx;
+      const shift=docked||drag.intent==='vertical'?-dy:dx;
       const target=nearestStrike(targets,drag.anchor+shift/Math.max(1,width*.86)*(domain.high-domain.low));
       if(!target||target===drag.target)return;
       drag.target=target;drag.groupPreview=groupPreview(target,drag.legs);
@@ -740,6 +809,13 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
   }
   function endDrag(event) {
     if (!drag || event.pointerId !== drag.pointer) return;
+    if(drag.kind==='pan'){
+      if(event.type==='pointercancel')rulerView.center=drag.previousCenter;
+      endGesture();
+      $('ruler').classList.remove('is-panning');
+      renderRuler();
+      return;
+    }
     if(drag.kind==='group'){
       const {target,intent}=drag;endGesture();
       if(event.type==='pointerup'&&intent)return commitGroup(target);
@@ -761,6 +837,15 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
     }
   }
   function keyboardStrike(event) {
+    if(event.target.matches('[data-strike-pan]')&&['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(event.key)){
+      event.preventDefault();
+      const {low,high}=rulerDomain();
+      const direction=['ArrowLeft','ArrowDown'].includes(event.key)?-1:1;
+      rulerView.center=clamp((low+high)/2+direction*(high-low)/5,.01,1e6);
+      renderRuler();
+      $('ruler').querySelector('[data-strike-pan]').focus({preventScroll:true});
+      return;
+    }
     if(event.target.closest('[data-shift-group]')&&['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(event.key)){
       event.preventDefault();const anchor=strategyAnchor(),targets=groupTargets(rulerDomain(),anchor);
       const lower=['ArrowLeft','ArrowDown'].includes(event.key);
@@ -962,6 +1047,109 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
       '<td><button type="button" class="btn small" data-remove="'+i+'" aria-label="Remove leg '+(i+1)+'">Remove</button></td></tr>').join('') :
       '<tr><td colspan="8" class="muted">Add a manual leg, choose a preset, or select a contract from the chain.</td></tr>';
   }
+  const favoriteKey=()=>JSON.stringify([state.symbol,state.legs.map(leg=>
+    [leg.side,leg.type,Number(leg.strike),leg.expiry,Number(leg.quantity),leg.root||''])]);
+  function currentFavorite(){
+    const key=favoriteKey();
+    return favorites.find(item=>item.key===key||(item.id===loadedFavorite?.id&&loadedFavorite.key===key));
+  }
+  function renderFavorites(){
+    const select=$('favorite'),star=$('favorite-toggle');
+    const list=favorites.map(item=>item.id).join(',');
+    const favorite=currentFavorite();
+    if(select.dataset.list!==list){
+      select.dataset.list=list;
+      select.innerHTML=option('','Starred trade presets')+favorites.map(item=>option(item.id,item.name)).join('');
+    }
+    select.disabled=!favorites.length;
+    select.value=favorite?.id||'';
+    star.disabled=!state.legs.length;
+    star.textContent=favorite?'★':'☆';
+    star.setAttribute('aria-label',favorite?'Unstar this trade':'Star this trade');
+    star.setAttribute('aria-pressed',String(Boolean(favorite)));
+    star.title=star.getAttribute('aria-label');
+  }
+  function toggleFavorite(){
+    const favorite=currentFavorite();
+    if(favorite)favorites=favorites.filter(item=>item!==favorite);
+    else {
+      const template=favoriteTrade(state.legs,numeric(state.price),localDate(),freshQuote);
+      if(!template)return setMessage('Set an underlying price and valid strikes, quantities and expirations before starring a trade.');
+      const name=(state.symbol+' · '+state.legs.map(leg=>(leg.side==='buy'?'B ':'S ')+strikeLabel(leg)+
+        ' '+leg.expiry.slice(5)).join(' / ')).slice(0,115);
+      favorites.push({id:crypto.randomUUID(),name,key:favoriteKey(),template});
+    }
+    renderFavorites();
+    try{
+      localStorage.setItem(FAVORITES_KEY,JSON.stringify(favorites));
+      setMessage(favorite?'Trade removed from starred presets.':'Trade starred in this browser.');
+    }catch{
+      setMessage('This browser could not save starred presets after reload.');
+    }
+  }
+  async function applyFavorite(id){
+    const favorite=favorites.find(item=>item.id===id);
+    if(!favorite)return;
+    const spot=numeric(state.price);
+    if(!(spot>0))return setMessage('Set an underlying reference price to load a starred trade.');
+    cancel();
+    cancelQuotes();
+    rollFrom=null;
+    const {template}=favorite,current=generation,originalKey=favoriteKey(),today=localDate();
+    let legs,date,matched=0,chosenChains;
+    if(!ownerToken){
+      legs=template.map(leg=>manualLeg({...leg,
+        strike:Math.max(.01,Number((leg.ratio*spot).toFixed(2))),expiry:manualExpiry(leg.days)}));
+      date=legs.map(leg=>leg.expiry).sort()[0];
+    }else{
+      const dates=favoriteExpirations(template,expirations,today);
+      if(!dates){
+        renderFavorites();
+        queueQuotes();
+        return setMessage('Load enough listed expirations for this starred trade first.');
+      }
+      pending=new AbortController();
+      const {signal}=pending;
+      setMessage('Matching starred trade to listed contracts…');
+      try{
+        chosenChains=new Map(await Promise.all([...dates].map(async ([days,expiry])=>[expiry,
+          await loadChain(expiry,signal,template.filter(leg=>leg.days===days).map(leg=>leg.ratio*spot))])));
+        if(current!==generation||!active()||originalKey!==favoriteKey()||spot!==numeric(state.price))return;
+        const matches=matchFavoriteLegs(template,dates,chosenChains,spot,freshQuote);
+        if(!matches){renderFavorites();return setMessage('No listed setup preserves these strike relationships.');}
+        legs=matches.map(({row},i)=>marketLeg(row,template[i].side,template[i].quantity));
+        date=legs.map(leg=>leg.expiry).sort()[0];
+        matched=matches.filter(match=>match.matched).length;
+      }catch(error){
+        if(current===generation&&error.name!=='AbortError'){
+          renderFavorites();
+          setMessage('Could not load the starred trade. '+error.message);
+        }
+        return;
+      }finally{
+        endRequest(current);
+        if(current===generation)queueQuotes();
+      }
+    }
+    if(chosenChains){
+      for(const [expiry,rows] of chosenChains)chains.set(expiry,rows);
+      chain=chosenChains.get(date);
+    }
+    state.legs=legs;
+    state.expiry=date;
+    groupAnchor=null;
+    resetRuler();
+    clearPackage();
+    loadedFavorite={id,key:favoriteKey()};
+    renderExpiry();
+    renderChain();
+    updatePositions();
+    setMessage(!ownerToken?'Starred trade loaded at similar strikes. Enter your premiums.':
+      (matched?'Matched '+matched+' of '+legs.length+' legs by nearest delta.':'Matched by relative strike.')+
+      (matched&&matched!==legs.length?' Other legs matched by relative strike.':'')+
+      (legs.some(leg=>!freshQuote(leg.quote))?' Some contracts have no recent quote.':''));
+  }
+
   async function applyPreset() {
     const definition = PRESETS[state.preset];
     if (!definition) return;
@@ -1154,6 +1342,8 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
         resolveQuote:Boolean(ownerToken&&spot>0),awaitingEntry:true});
       if (!row) $('positions').open = true;
     }
+    if(ob==='ruler-reset'){resetRuler();renderRuler();return;}
+    if(ob==='favorite-toggle'){toggleFavorite();return;}
     if (ob==='manual') addLeg(manualLeg());
     if (ob==='preset-apply') void applyPreset();
     if (ob==='refresh-chain') void refreshChain({discover:!expirations.length});
@@ -1179,6 +1369,19 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
   function control(event) {
     const el = event.target;
     const {ob,field,leg:row} = el.dataset;
+    if(ob==='strike-zoom'){
+      const domain=rulerDomain();
+      if(domain){
+        rulerView.center=(domain.low+domain.high)/2;
+        rulerView.zoom=Number(el.value);
+        renderRuler();
+      }
+      return;
+    }
+    if(ob==='favorite'&&event.type==='change'){
+      void applyFavorite(el.value);
+      return;
+    }
     const verticalField=el.dataset.vertical;
     if(verticalField){
       const value=el.value;
@@ -1240,6 +1443,7 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
         return setMessage('Enter a valid U.S. ticker.');
       }
       state.symbol = next;
+      resetRuler();
       state.vertical.strike1='';state.vertical.strike2='';
       state.vertical.entry1='';state.vertical.entry2='';state.vertical.expiry='';
       groupAnchor=null;
@@ -1259,6 +1463,7 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
       state[ob] = el.value;
       if (ob==='price') {
         groupAnchor=null;
+        resetRuler();
         $('spot-source').textContent = spotSource = 'Manual reference';
         renderRuler();
       }
@@ -1314,14 +1519,18 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
       '<div class="options-vertical-actions"><button type="button" class="btn small" data-vertical-action="midpoints">Use quote midpoints</button>'+
       '<button type="button" class="btn primary" data-vertical-action="apply">Replace positions with this spread</button></div>'+
       '<p class="section-note">Entry premiums start at the indicative bid/ask midpoint and remain editable. Max profit, max loss, breakeven and risk/reward use exact expiration intrinsic value and selected entry premiums, including fees. Applying replaces the current Options Builder position and updates the existing Chart Lab P&amp;L overlay.</p></div></section>'+
-      '<div class="options-ruler-head"><h2>Strikes</h2><p class="options-horizontal-hint">Drag to move · Swipe away to remove · Hold to edit</p><p class="options-dock-hint">Drag vertically · Swipe outward · Hold to edit</p></div>'+
+      '<div class="options-favorites"><select data-ob="favorite" aria-label="Starred trade presets"></select>'+
+      '<button type="button" class="btn small" data-ob="favorite-toggle" aria-label="Star this trade">☆</button></div>'+
+      '<div class="options-ruler-head"><h2>Strikes</h2><p class="options-horizontal-hint">Drag ruler to pan · Drag leg to move · Hold to edit</p><p class="options-dock-hint">Drag scale to pan · Swipe legs outward · Hold to edit</p></div>'+
       '<div class="options-quick-add" role="group" aria-label="Add option legs">'+
       '<button type="button" class="btn small" data-quick-type="call" data-quick-side="buy">Buy Call</button>'+
       '<button type="button" class="btn small" data-quick-type="call" data-quick-side="sell"><span>Sell</span> Call</button>'+
       '<button type="button" class="btn small" data-quick-type="put" data-quick-side="buy"><span>Buy</span> Put</button>'+
       '<button type="button" class="btn small" data-quick-type="put" data-quick-side="sell"><span>Sell</span> Put</button></div>'+
       '<div class="options-strike-workspace"><div data-ob="ruler" class="options-ruler" role="group" aria-label="Strike ruler"></div>'+
-      '<div class="options-dock-date" data-ob="dock-date"></div><div data-ob="dock-expirations"></div></div></div>'+
+      '<div class="options-dock-date" data-ob="dock-date"></div><div data-ob="dock-expirations"></div>'+
+      '<div class="options-strike-view"><label>Strike zoom <input data-ob="strike-zoom" type="range" min="0.5" max="4" step="0.25" value="'+rulerView.zoom+'"></label>'+
+      '<button type="button" class="btn small" data-ob="ruler-reset">Reset view</button></div></div></div>'+
       '<div class="panel-body options-payoff">'+
       '<div class="options-payoff-head"><h2>Payoff</h2><div class="options-view-switch" role="group" aria-label="Payoff view">'+
       ['graph','table'].map(view => '<button type="button" data-scenario-view="'+view+'" aria-pressed="'+(state.view===view)+'">'+

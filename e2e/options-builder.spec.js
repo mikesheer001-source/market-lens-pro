@@ -482,3 +482,71 @@ for(const mobile of [false,true]){
     await expect.poll(async()=>Math.abs((await dock.boundingBox())[dimension]-initial)).toBeLessThan(2);
   });
 }
+
+test('stars and reloads a calendar near its saved deltas, then pans, zooms and shifts all dock strikes',async({page})=>{
+  const days=daysAway=>new Date(Date.now()+daysAway*86_400_000).toISOString().slice(0,10);
+  const dates=[days(21),days(42)];
+  let reprice=false;
+  const contracts=expiry=>[90,95,100,105,110].map(strike=>({
+    symbol:'SPY'+expiry+strike,root:'SPY',expiry,strike,type:'call',multiplier:100,
+    quote:{bid:2,ask:3,time:new Date().toISOString(),greeks:{delta:.5-(strike-(reprice?105:100))*.02}}
+  }));
+  await page.route('**/api/options/**',route=>{
+    const url=new URL(route.request().url());
+    if(url.pathname.endsWith('/device'))return route.fulfill({status:204});
+    if(url.pathname.endsWith('/expirations'))return route.fulfill({json:{feed:'indicative',
+      expirations:dates,underlying:{value:100,time:new Date().toISOString(),feed:'IEX'}}});
+    if(url.pathname.endsWith('/chain'))return route.fulfill({
+      json:{feed:'indicative',contracts:contracts(url.searchParams.get('expiry'))}});
+    return route.fulfill({json:{feed:'indicative',quotes:Object.fromEntries(
+      dates.flatMap(contracts).map(row=>[row.symbol,row.quote]))}});
+  });
+  await page.goto('./#options-setup='+'b'.repeat(64));
+  const builder=page.locator('#options-builder');
+  await expect(builder.locator('[data-ob=status]')).toContainText('5 contracts');
+  await builder.getByRole('button',{name:'Buy Call',exact:true}).click();
+  await builder.getByRole('button',{name:'Sell Call',exact:true}).click();
+  const legDate=builder.getByLabel('Leg 2 expiry',{exact:true});
+  await legDate.fill(dates[1]);
+  await expect(builder.locator('[data-quote-row="1"]')).toContainText('$2.00 / $3.00');
+  await builder.getByRole('button',{name:'Star this trade'}).click();
+  await expect(builder.getByRole('button',{name:'Unstar this trade'})).toBeVisible();
+  reprice=true;
+  await page.reload();
+  await expect(builder.locator('[data-ob=status]')).toContainText('5 contracts');
+  await builder.getByRole('combobox',{name:'Starred trade presets'}).selectOption({index:1});
+  await expect(builder.locator('[data-ob=status]')).toContainText('Matched 2 of 2 legs by nearest delta');
+  await expect(builder.getByLabel('Leg 1 strike',{exact:true})).toHaveValue('105');
+  await expect(builder.getByLabel('Leg 2 strike',{exact:true})).toHaveValue('105');
+  await expect(legDate).toHaveValue(dates[1]);
+  const chips=builder.locator('.options-strike-chip small');
+  expect(new Set(await chips.evaluateAll(items=>items.map(el=>getComputedStyle(el).color))).size).toBe(2);
+
+  await page.locator('.sidebar [data-tab="charts"]').click();
+  await page.locator('[data-action="chart-options-toggle"]').click();
+  const dock=page.locator('#chart-options-dock');
+  await expect(dock.locator('[data-active-expiry]')).toHaveCount(2);
+  const grabber=dock.getByRole('button',{name:'Move all option strikes'});
+  const grip=await grabber.boundingBox(),scale=await dock.locator('.options-dock-scale').boundingBox();
+  await page.mouse.move(grip.x+grip.width/2,grip.y+grip.height/2);
+  await page.mouse.down();
+  await page.mouse.move(grip.x+grip.width/2,grip.y+grip.height/2+scale.height*.86*.25,{steps:6});
+  await page.mouse.up();
+  for(const i of [1,2])await expect(dock.getByLabel('Leg '+i+' strike',{exact:true})).toHaveValue('100');
+
+  const firstTick=dock.locator('.options-tick').first();
+  const before=Number(await firstTick.textContent());
+  const track=await dock.locator('[data-strike-pan]').boundingBox();
+  await page.mouse.move(track.x+5,track.y+45);
+  await page.mouse.down();
+  await page.mouse.move(track.x+5,track.y+105,{steps:5});
+  await page.mouse.up();
+  await expect.poll(async()=>Number(await firstTick.textContent())).toBeGreaterThan(before);
+  const zoom=dock.getByRole('slider',{name:'Strike zoom'});
+  const span=async()=>Number(await dock.locator('.options-tick').last().textContent())-Number(await firstTick.textContent());
+  const wide=await span();
+  await zoom.fill('2');
+  await expect.poll(span).toBeLessThan(wide*.6);
+  await dock.getByRole('button',{name:'Reset view'}).click();
+  await expect(zoom).toHaveValue('1');
+});

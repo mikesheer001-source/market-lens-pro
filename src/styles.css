@@ -915,3 +915,29 @@ tr[data-vol-symbol] td:nth-child(3){min-width:138px}
   .options-vertical-leg header { grid-column:1/-1; }
   .options-vertical-quote { grid-column:1/-1; }
 }
+
+.options-favorites,.options-strike-view { display:flex; align-items:center; gap:7px; }
+.options-favorites select { min-width:0; flex:1; }
+.options-favorites button { flex:none; color:var(--gold); }
+.options-favorites button[aria-pressed=true] { background:color-mix(in srgb,var(--gold) 14%,var(--surface)); }
+.options-strike-view { grid-column:1 / -1; justify-content:space-between; padding-top:3px; }
+.options-strike-view label { display:flex; align-items:center; gap:6px; min-width:0; color:var(--muted); font-size:11px; white-space:nowrap; }
+.options-strike-view input { width:min(115px,28vw); padding:0; accent-color:var(--blue); }
+.options-strike-view .btn { flex:none; }
+[data-strike-pan] { touch-action:none; cursor:grab; user-select:none; }
+.is-panning [data-strike-pan] { cursor:grabbing; }
+.options-dock-scale .options-group-handle {
+  top:calc(100% - var(--strike-x)); left:50%; transform:translate(-50%,-50%);
+  padding:2px 4px; min-width:21px; min-height:28px; justify-content:center;
+}
+.options-dock-scale .options-group-handle [data-group-value] { display:none; }
+.options-strike-chip small { color:var(--expiry-color,currentColor); }
+.options-month button[data-active-expiry],
+#chart-options-dock .options-month button[data-active-expiry] {
+  color:var(--expiry-color); box-shadow:inset 2px 0 var(--expiry-color);
+  background:color-mix(in srgb,var(--expiry-color) 10%,var(--bg));
+}
+.options-month button[data-active-expiry][aria-pressed=true],
+#chart-options-dock .options-month button[data-active-expiry][aria-pressed=true] {
+  background:color-mix(in srgb,var(--expiry-color) 24%,var(--bg));
+}

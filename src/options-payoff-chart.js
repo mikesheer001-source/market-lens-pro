@@ -48,11 +48,17 @@ export function optionsPayoffPrimitive(series,readPayoff,timeScale,{labelDate=fa
       ctx.lineTo(zero,height);
       ctx.stroke();
       if(!hasRoom){ctx.restore();return;}
-      const knots=payoff.knots.map(price=>series.priceToCoordinate(price)).filter(y=>y!=null&&y>top&&y<bottom);
-      const rows=[...new Set([...knots,...Array.from({length:81},(_,i)=>top+(bottom-top)*i/80)])]
+      const lastKnot=Math.max(spot||0,...payoff.knots);
+      const tailPrice=lastKnot+Math.max(lastKnot*.09,2);
+      const tailY=payoff.tailDirection?series.priceToCoordinate(tailPrice):null;
+      const shorten=tailY!=null&&tailY>top&&tailY<bottom-25&&
+        Math.sign(payoff.pnlAt(tailPrice))===payoff.tailDirection;
+      const curveTop=shorten?tailY:top;
+      const knots=payoff.knots.map(price=>series.priceToCoordinate(price)).filter(y=>y!=null&&y>curveTop&&y<bottom);
+      const rows=[...new Set([...knots,...Array.from({length:81},(_,i)=>curveTop+(bottom-curveTop)*i/80)])]
         .sort((a,b)=>a-b).map(y=>({y,price:series.coordinateToPrice(y)}))
         .filter(({price})=>Number.isFinite(price)&&price>=0)
-        .map(({y,price})=>({y,pnl:payoff.pnlAt(price)})).filter(({pnl})=>Number.isFinite(pnl));
+        .map(({y,price})=>({y,price,pnl:payoff.pnlAt(price)})).filter(({pnl})=>Number.isFinite(pnl));
       if(rows.length<2){ctx.restore();return;}
       const spotY=spot>0?series.priceToCoordinate(spot):null;
       const spotPnl=spotY!=null&&spotY>=top&&spotY<=bottom?payoff.pnlAt(spot):null;
@@ -85,6 +91,19 @@ export function optionsPayoffPrimitive(series,readPayoff,timeScale,{labelDate=fa
         ctx.stroke();
       }
 
+      const tip=rows[0];
+      if(payoff.tailDirection&&tip.price>lastKnot&&Math.sign(tip.pnl)===payoff.tailDirection){
+        const next=rows[Math.min(3,rows.length-1)];
+        const tipX=x(tip.pnl);
+        const angle=Math.atan2(tip.y-next.y,tipX-x(next.pnl));
+        ctx.strokeStyle=tip.pnl<0?LOSS:PROFIT;
+        ctx.lineWidth=2;
+        ctx.beginPath();
+        ctx.moveTo(tipX-8*Math.cos(angle-.55),tip.y-8*Math.sin(angle-.55));
+        ctx.lineTo(tipX,tip.y);
+        ctx.lineTo(tipX-8*Math.cos(angle+.55),tip.y-8*Math.sin(angle+.55));
+        ctx.stroke();
+      }
       if(Number.isFinite(spotPnl)){
         const dotX=x(spotPnl), color=spotPnl<0?LOSS:PROFIT;
         ctx.strokeStyle='#90a599';
