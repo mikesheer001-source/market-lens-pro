@@ -214,19 +214,28 @@ test('the chart dock rolls same-expiry trades together and supports touch editin
   const now=Date.now(),time=new Date(now).toISOString();
   const dates=[7,14,21,28].map(days=>new Date(now+days*86_400_000).toISOString().slice(0,10));
   const [first,next,far,missing]=dates;
+  let limited=false,holdFar=true,farRequested=false,releaseFar;
+  const farResponse=new Promise(resolve=>{releaseFar=resolve;});
   const contracts=expiry=>(expiry===missing?[95,100]:[95,100,105,110]).map(strike=>({
     symbol:'SPY'+expiry+strike,root:'SPY',type:'call',expiry,strike,multiplier:100,
     quote:{bid:2,ask:3,time}
   }));
-  await page.route('**/api/options/**',route=>{
+  await page.route('**/api/options/**',async route=>{
     const url=new URL(route.request().url());
     if(url.pathname.endsWith('/device'))return route.fulfill({status:204});
     if(url.pathname.endsWith('/expirations'))return route.fulfill({json:{
       feed:'indicative',expirations:dates,underlying:{value:100,time,feed:'IEX'}
     }});
-    if(url.pathname.endsWith('/chain'))return route.fulfill({json:{
-      feed:'indicative',contracts:contracts(url.searchParams.get('expiry'))
-    }});
+    if(url.pathname.endsWith('/chain')){
+      const expiry=url.searchParams.get('expiry');
+      if(expiry===next&&!limited){
+        limited=true;
+        return route.fulfill({status:429,headers:{'Retry-After':'1','Access-Control-Expose-Headers':'Retry-After'},
+          json:{error:'Quote rate limit reached.'}});
+      }
+      if(expiry===far&&holdFar){farRequested=true;await farResponse;}
+      return route.fulfill({json:{feed:'indicative',contracts:contracts(expiry)}});
+    }
     const quotes=Object.fromEntries(dates.flatMap(contracts).map(row=>[row.symbol,row.quote]));
     return route.fulfill({json:{feed:'indicative',quotes}});
   });
@@ -242,12 +251,24 @@ test('the chart dock rolls same-expiry trades together and supports touch editin
   const legDate=leg=>dock.getByLabel('Leg '+leg+' expiry',{exact:true});
   const choose=date=>dock.locator('[data-expiry-day="'+date+'"]');
   await choose(next).click();
+  await expect(dock.locator('[data-ob=status]')).toContainText('will retry');
+  await expect(choose(next)).toHaveAttribute('aria-pressed','true');
+  await expect(legDate(1)).toHaveValue(first);
+  await expect(legDate(1)).toHaveValue(next);
+  await expect(legDate(2)).toHaveValue(next);
+
+  await choose(far).click();
+  await expect.poll(()=>farRequested).toBe(true);
+  await choose(first).click();
+  await expect(legDate(2)).toHaveValue(first);
+  holdFar=false;releaseFar();
+  await choose(next).click();
   await expect(legDate(1)).toHaveValue(next);
   await expect(legDate(2)).toHaveValue(next);
 
   await choose(missing).click();
   await expect(dock.locator('[data-ob=status]')).toContainText('Trade kept its original expiration');
-  await expect(choose(next)).toHaveAttribute('aria-pressed','true');
+  await expect(choose(missing)).toHaveAttribute('aria-pressed','true');
   await expect(legDate(1)).toHaveValue(next);
   await expect(legDate(2)).toHaveValue(next);
 

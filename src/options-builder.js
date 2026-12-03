@@ -87,7 +87,7 @@ function graph({width, price, high, low, points, expiry, pointAt, focus, marker,
 }
 
 export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
-  let root, timer, pending, generation = 0;
+  let root, timer, pending, pendingChain, expiryTimer, generation = 0;
   let ownerToken = getOptionsDevice(), feed = 'indicative', expirations = [], chain = [], feedVerified = false, nextPoll = 0;
   let message = '', spotSource = '', drag, rollFrom, resize, groupAnchor = null;
   let docked = false, legEditor = null;
@@ -120,9 +120,11 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
     if (active()) $('status').textContent = message;
   };
   const cancel = () => {
+    clearTimeout(expiryTimer);
+    expiryTimer = undefined;
     generation++;
     pending?.abort();
-    pending = null;
+    pending = pendingChain = null;
   };
   const tradeExpiry = () => {
     const first=state.legs[0]?.expiry;
@@ -177,12 +179,12 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
     try {
       return await requestOptions(path,params,signal,{worker:root.dataset.worker,token:ownerToken,feed});
     } catch(error) {
-      if (error.status===429) nextPoll=Date.now()+1000*error.retryAfter;
+      if (error.status===429&&!signal.aborted) nextPoll=Date.now()+1000*error.retryAfter;
       throw error;
     }
   }
   function endRequest(current) {
-    if (generation === current) pending = null;
+    if (generation === current) pending = pendingChain = null;
   }
   async function loadChain(expiry, signal, strikes = []) {
     const spot=numeric(state.price);
@@ -190,17 +192,27 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
       ...strikes.map(strike=>Math.abs(strike/spot-1)+.001))) : state.width;
     return (await request('chain',{
       symbol:state.symbol,expiry,center:state.price,width
-    },signal)).contracts || [];
+    },AbortSignal.any([signal,AbortSignal.timeout(15_000)]))).contracts || [];
   }
-  async function refreshChain({discover = false} = {}) {
+  function queueExpiryRefresh(delay,retry){
+    clearTimeout(expiryTimer);
+    expiryTimer=setTimeout(()=>{
+      expiryTimer=undefined;
+      if(active())void refreshChain({selected:true,retry});
+    },delay);
+  }
+  async function refreshChain({discover = false,selected = false,retry = true} = {}) {
     if (!ownerToken) return setMessage('Use your quote link to load Alpaca prices.');
     if (Date.now() < nextPoll) {
-      if(restoreRoll())renderChain();
-      return setMessage('The quote rate limit was reached. Retry after '+usTime(nextPoll)+'.');
+      if(selected&&retry){
+        queueExpiryRefresh(nextPoll-Date.now()+100,false);
+        return setMessage('Quote limit reached. The selected expiration will retry at '+usTime(nextPoll)+'.');
+      }
+      return setMessage('Quote limit reached. Try the selected expiration after '+usTime(nextPoll)+'.');
     }
     cancel();
     const current = generation;
-    pending = new AbortController();
+    pending = pendingChain = new AbortController();
     const {signal} = pending;
     setMessage('Loading Alpaca '+(discover?'expirations…':'chain…'));
     try {
@@ -217,7 +229,6 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
         renderExpiry();
       }
       if (!state.expiry || !(numeric(state.price) > 0)) {
-        if(restoreRoll())renderChain();
         setMessage(expirations.length ? 'Enter an underlying reference price to load the chain.' :
           'No supported expirations returned for '+state.symbol+'.');
         return;
@@ -238,10 +249,15 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
       refreshMarks();
     } catch (error) {
       if (current === generation && error.name !== 'AbortError') {
-        if(!restoreRoll())chain = [];
         renderChain();
         renderRuler();
-        setMessage(error.message);
+        const transient=error.status===429||error.status>=500||error.name==='TimeoutError'||error instanceof TypeError;
+        if(selected&&retry&&transient){
+          const wait=Math.max(750,nextPoll-Date.now()+100);
+          queueExpiryRefresh(wait,false);
+          setMessage(error.status===429?'Quote limit reached. The selected expiration will retry at '+usTime(nextPoll)+'.':
+            'Could not load the selected expiration. Retrying…');
+        }else setMessage(selected?'Could not apply the selected expiration. '+error.message+' Tap the date to retry.':error.message);
       }
     } finally { endRequest(current); }
   }
@@ -255,7 +271,7 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
     }
   }
   async function poll(force = false) {
-    if (!active() || !ownerToken || pending || document.hidden || Date.now() < nextPoll) return;
+    if (!active() || !ownerToken || pending || expiryTimer!==undefined || document.hidden || Date.now() < nextPoll) return;
     const verticalSymbols=[verticalRow(state.vertical.strike1)?.symbol,verticalRow(state.vertical.strike2)?.symbol].filter(Boolean);
     const symbols = [...new Set([...state.legs.map(leg => leg.symbol).filter(Boolean),...verticalSymbols])];
     if (!symbols.length || !feedVerified) {
@@ -286,9 +302,19 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
 
   function selectExpiry(date) {
     const previous=tradeExpiry();
-    if (!date || date===state.expiry&&(!previous||previous===date||rollFrom)) return;
-    const listed=previous && state.legs.some(leg=>leg.symbol);
+    if(!date)return;
+    const listed=previous&&state.legs.some(leg=>leg.symbol);
+    if(date===state.expiry){
+      if(ownerToken&&!pendingChain&&expiryTimer===undefined&&(!chain.length||listed&&previous!==date)){
+        cancel();
+        rollFrom=listed&&previous!==date?previous:null;
+        setMessage('Loading selected expiration…');
+        queueExpiryRefresh(0,true);
+      }
+      return;
+    }
     if(listed&&!ownerToken)return setMessage('Connect option quotes to move this listed trade.');
+    cancel();
     rollFrom = listed && previous!==date ? previous : null;
     state.expiry = date;
     chain = [];
@@ -300,20 +326,14 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
     renderExpiry();
     renderChain();
     renderRuler();
-    if(ownerToken)void refreshChain();
+    if(ownerToken){
+      setMessage('Loading selected expiration…');
+      queueExpiryRefresh(120,true);
+    }
   }
   function matchingContract(contracts,leg,expiry) {
     return contracts.find(row=>row.expiry===expiry&&row.type===leg.type&&row.root===leg.root&&
       Number(row.strike)===Number(leg.strike));
-  }
-  function restoreRoll() {
-    const previous=rollFrom;
-    rollFrom=null;
-    if(!previous||tradeExpiry()!==previous)return false;
-    state.expiry=previous;
-    chain=chains.get(previous)??[];
-    renderExpiry();
-    return true;
   }
   function rollLegs(contracts) {
     const previous = rollFrom;
@@ -323,11 +343,8 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
     }
     const replacements=state.legs.map(leg=>leg.symbol?matchingContract(contracts,leg,state.expiry):leg);
     const missing=replacements.reduce((count,row)=>count+Number(!row),0);
-    if(missing){
-      restoreRoll();
-      return 'Trade kept its original expiration. '+missing+' matching '+(missing===1?'strike was':'strikes were')+' unavailable on the selected date.';
-    }
     rollFrom=null;
+    if(missing)return 'Trade kept its original expiration. '+missing+' matching '+(missing===1?'strike was':'strikes were')+' unavailable on the selected date.';
     state.legs=state.legs.map((leg,i)=>leg.symbol?marketLeg(replacements[i],leg.side,leg.quantity):{...leg,expiry:state.expiry});
     clearPackage();
     renderLegs();
@@ -337,6 +354,16 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
     $('expiry').innerHTML = expirations.length ? expirations.map(date => option(date,date,date===state.expiry)).join('') :
       option('','No expirations loaded');
     const strip = $('expiry-strip');
+    const layout=JSON.stringify([docked,expirations]);
+    if(strip.dataset.layout===layout){
+      for(const button of strip.querySelectorAll('[data-expiry-day]'))
+        button.setAttribute('aria-pressed',String(button.dataset.expiryDay===state.expiry));
+      const manual=$('manual-expiry');
+      if(manual)manual.value=state.expiry||tradeExpiry()||'';
+      renderVertical();
+      return;
+    }
+    strip.dataset.layout=layout;
     const left = strip.scrollLeft, top = strip.scrollTop;
     const hadFocus = strip.contains(document.activeElement);
     const groups = new Map();
@@ -854,6 +881,7 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
     const spot = numeric(state.price);
     if (!(spot > 0 && spot <= 1e6)) return setMessage('Enter the underlying reference price before applying a preset.');
     cancel();
+    rollFrom=null;
     const first = state.expiry || manualExpiry(30);
     const second = expirations.find(date => date > first) || localDate(Date.parse(first+'T16:00:00Z')+DAY*30);
     let farChain = [];

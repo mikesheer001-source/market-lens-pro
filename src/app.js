@@ -215,7 +215,7 @@ async function initApp(){
   // Restore the default symbol's own run. Never mislabel a different symbol's global last analysis.
   restoreSymbolState(S.symbol);
   parseCurrentPine();
-  let chart=null,equityChart=null,leaderboardChart=null,tradeChart=null;
+  let chart=null,equityChart=null,leaderboardChart=null,tradeChart=null,readChartViewport=null;
   let serverConfigSignature='',serverConfigRetryAfter=0;
   const serverScanEndpoint=path=>canonicalWorkerBase(S.apiBaseUrl).replace(/\/+$/,'')+'/api/server-scan'+path;
   const saveSettings=()=>{try{saveLocal('settings',JSON.stringify({mode:S.preferredMode==='live'?'live':S.mode,
@@ -633,7 +633,7 @@ async function initApp(){
       if(!force&&intradayCacheFresh({...current,symbol,feed},{
         symbol,feed,expected:expectedNyseBarDate(),now:Date.now()}))return current;
       S.intradayStatus.set(key,{status:'loading'});
-      if(isActive()&&['charts','backtest','optimize'].includes(S.tab))render();
+      if(isActive()&&(['backtest','optimize'].includes(S.tab)||S.tab==='charts'&&!chart))render();
       try{
         if(!force){
           const cached=await readCachedIntraday(key);
@@ -720,7 +720,7 @@ async function initApp(){
     hasLiveData()?'ALPACA LIVE · '+String(S.liveFeed||'iex').toUpperCase():'ALPACA · NO DATA';
   const isVisibleSymbol=symbol=>modeSymbol(symbol)&&(S.universeFilter!=='volatility'||VOLATILITY_UNIVERSE.includes(symbol));
   const medianUnmount=[];
-  function destroyCharts(){refreshWorkspaceOverlays=null;syncMedianChart=null;viewMedianDots=null;for(const stop of medianUnmount.splice(0))stop();if(chart){chart.remove();chart=null;}if(equityChart){equityChart.remove();equityChart=null;}if(leaderboardChart){leaderboardChart.remove();leaderboardChart=null;}if(tradeChart){tradeChart.remove();tradeChart=null;}}
+  function destroyCharts(){readChartViewport=null;refreshWorkspaceOverlays=null;syncMedianChart=null;viewMedianDots=null;for(const stop of medianUnmount.splice(0))stop();if(chart){chart.remove();chart=null;}if(equityChart){equityChart.remove();equityChart=null;}if(leaderboardChart){leaderboardChart.remove();leaderboardChart=null;}if(tradeChart){tradeChart.remove();tradeChart=null;}}
   function shell(){
     const links=keys=>keys.map(key=>'<button class="nav-btn '+(S.tab===key?'active':'')+'" data-tab="'+key+
       '"'+(S.tab===key?' aria-current="page"':'')+'><span class="nav-icon" aria-hidden="true">'+chartIcon(tabIcons[key])+'</span>'+tabNames[key]+'</button>').join('');
@@ -2383,6 +2383,7 @@ async function initApp(){
     const target=workspaceLayout.order[next];if(target)reorderWorkspace(key,target,next>index);
   });
   function render(){
+    const viewport=readChartViewport?.();
     clearWorkspaceDrag();
     if(liveScanPending&&(quickScreenerVisible()||S.tab==='charts'||S.tab==='data'))applyPendingLiveScan();
     const keepOptions=S.tab==='options'||S.tab==='charts'&&(chartOptionsOpen||S.workspaceSections.options||mountedWorkspaceKeys.has('options'));
@@ -2402,7 +2403,7 @@ async function initApp(){
         S.chartRecentSymbols=[S.symbol,...S.chartRecentSymbols.filter(symbol=>symbol!==S.symbol)].slice(0,6);
       }
       if(chartOptionsOpen)mountOptionsIn($('#chart-options-dock'));
-      mountChartResize();mountPriceChart();populateChartWorkspaces();
+      mountChartResize();mountPriceChart(viewport);populateChartWorkspaces();
     }
     if(['charts','backtest','optimize'].includes(S.tab)&&intradayTf(S.chart.tf)&&
       S.mode==='live'&&S.sources.get(S.symbol)==='ALPACA'){
@@ -2469,14 +2470,23 @@ async function initApp(){
       setHeight(area.getBoundingClientRect().height+(event.key==='ArrowDown'?40:-40));saveSettings();
     });
   }
-  function mountPriceChart(){
+  function mountPriceChart(previousViewport){
     const b=chartBars(),el=$('#price-chart');if(!b.length){const state=S.intradayStatus.get(intradayKey(S.symbol));
       el.innerHTML='<div class="empty"><strong>'+ (state?.status==='loading'?'Loading real Alpaca intraday bars':state?.status==='error'?'Live intraday unavailable':'No genuine '+esc(S.chart.tf)+' bars available')+
         '</strong>'+esc(state?.error||'Select a daily timeframe or import timestamped intraday OHLCV. We do not simulate market data.')+'</div>';return;}
     if(S.chart.duplicatePricePane&&!S.chartFullscreen&&S.chartHeight==null)el.style.height='650px';
     chart=newChart(el);
     const timeScale=chart.timeScale(),timeframe=S.chart.tf,intraday=intradayTf(timeframe);
-    timeScale.applyOptions({timeVisible:intraday,secondsVisible:false});
+    const viewKey=S.symbol+'|'+timeframe,savedView=S.chartViews[viewKey];
+    const prior=previousViewport?.key===viewKey?previousViewport:null;
+    let viewTouched=prior?.touched??false;
+    const touchView=()=>{viewTouched=true;};
+    el.addEventListener('wheel',touchView,{passive:true});
+    el.addEventListener('pointerdown',touchView,{passive:true});
+    $('#chart-lab-panel').addEventListener('click',event=>{
+      if(event.target.closest('[data-action^="range-"]'))touchView();
+    });
+    timeScale.applyOptions({timeVisible:intraday,secondsVisible:false,lockVisibleTimeRangeOnResize:true});
     mountPriceAxisTouch(el,chart);
     const baseOptions={priceLineVisible:false,lastValueVisible:true};
     const type=S.chart.style==='line'?LineSeries:S.chart.style==='area'?AreaSeries:S.chart.style==='bars'?BarSeries:CandlestickSeries;
@@ -2508,7 +2518,9 @@ async function initApp(){
     let activeOptionsPnl=null,activePayoff=null,displayedIndex=b.length-1;
     const latest=b.at(-1);
     const historyTimes=b.map(bar=>bar.time);
-    let payoffTimeline=null,payoffHorizon=null,payoffTimes=historyTimes,payoffTime=null,payoffBracket=null,lastScenarioKey='';
+    const docked=chartOptionsOpen;
+    let payoffTimeline=null,payoffHorizon=null,payoffTimes=historyTimes,payoffTime=null,payoffBracket=null;
+    let lastScenarioKey=prior?.docked===docked?prior.scenarioKey:'';
     const dateOnAxis=at=>Date.parse(nyDateAndClock(at).date+'T00:00:00Z');
     const dateX=()=>{
       if(payoffTime==null)return null;
@@ -2586,7 +2598,7 @@ async function initApp(){
       activePayoff=chartTools.optionsPnl?chartOptionsPayoff(snapshot,S.symbol,now):null;
       syncPayoffTimeline(activePayoff);
       const scenarioKey=activePayoff?.available?activePayoff.expiry+'|'+snapshot.scenario.time+'|'+activePayoff.mode:'';
-      if(scenarioKey&&scenarioKey!==lastScenarioKey)revealPayoff();
+      if(scenarioKey&&scenarioKey!==lastScenarioKey&&(lastScenarioKey||!viewTouched))revealPayoff();
       lastScenarioKey=scenarioKey;
       for(const view of payoffViews)view.refresh();
       const roots=activePayoff?.breakevens??[];
@@ -2739,13 +2751,7 @@ async function initApp(){
       }
     });
     chart.subscribeCrosshairMove(param=>updateReadout((param.time==null?undefined:barIndices.get(stamp(param.time)))??b.length-1));
-    const viewKey=S.symbol+'|'+S.chart.tf;
-    const savedView=S.chartViews[viewKey];
     const scale=base.priceScale();
-    showRange(180);
-    if(savedView?.range&&!S.pendingChartRange){
-      try{timeScale.setVisibleRange(savedView.range);}catch{}
-    }
     if(savedView?.price?.from<savedView?.price?.to){
       scale.setAutoScale(false);
       scale.setVisibleRange(savedView.price);
@@ -2753,11 +2759,7 @@ async function initApp(){
     if(savedView?.panes?.length===panes.length){
       panes.forEach((pane,index)=>pane.setStretchFactor(savedView.panes[index]));
     }
-    if(S.pendingChartRange){
-      try{chart.timeScale().setVisibleLogicalRange(S.pendingChartRange);}catch{}
-      S.pendingChartRange=null;
-    }
-    let dotLayer=null,medianStops=[];
+    let dotLayer=null,medianStops=[],showingProjections=false;
     const stopMedian=()=>{
       for(const stop of medianStops.splice(0))stop();
       if(dotLayer){dotLayer.dispose();dotLayer=null;}
@@ -2770,10 +2772,11 @@ async function initApp(){
       const before=timeScale.getVisibleLogicalRange(),hadDots=dotLayer?.hasPoints();
       stopMedian();
       const medians=indicatorInstances().filter(item=>isOptionProjection(item.type));
+      showingProjections=medians.length>0;
       if(!medians.length){
         if(hadDots&&before&&before.to>b.length+3)
           timeScale.setVisibleLogicalRange({from:Math.max(0,b.length-Math.min(180,Math.max(30,before.to-before.from))),to:b.length+3});
-        else if(before)timeScale.setVisibleLogicalRange(before);
+        else if(hadDots&&before)timeScale.setVisibleLogicalRange(before);
         return;
       }
       const template=document.createElement('template');template.innerHTML=chartIndicatorLegend(b);
@@ -2781,12 +2784,32 @@ async function initApp(){
         if(row.querySelector('.chart-options-median-result'))legend.append(row);
       }
       dotLayer=createMedianDotLayer({chart,base,mirrorBase:duplicateBase,lineSeries:LineSeries,lastTime:b.at(-1).time,tf:S.chart.tf,
+        onInitialView:()=>viewTouched||Boolean(prior?.projections||!prior&&savedView?.range),
         onView:()=>{if(S.chartViews[viewKey]?.price){S.chartViews[viewKey].price=null;saveSettings();}}});
       viewMedianDots=()=>dotLayer?.show()||false;
       for(const instance of medians)medianStops.push(mountOptionsMedian(dotLayer,instance));
     };
     medianUnmount.push(stopMedian);
     syncMedianChart();
+    // Restore after adding overlay timelines, which can schedule their own range updates.
+    if(S.pendingChartRange){
+      timeScale.setVisibleLogicalRange(S.pendingChartRange);
+      S.pendingChartRange=null;
+    }else{
+      const index=prior?.anchor!=null?timeScale.timeToIndex(prior.anchor):null;
+      if(index!=null&&prior.logical){
+        const shift=index-prior.index;
+        timeScale.setVisibleLogicalRange({from:prior.logical.from+shift,to:prior.logical.to+shift});
+      }else if(prior?.range||savedView?.range){
+        try{timeScale.setVisibleRange(prior?.range??savedView.range);}catch{showRange(180);}
+      }else showRange(180);
+    }
+    readChartViewport=()=>{
+      const logical=timeScale.getVisibleLogicalRange();
+      const index=logical?Math.min(b.length-1,Math.max(0,Math.round(logical.from))):0;
+      return {key:viewKey,logical,index,anchor:b[index].time,range:timeScale.getVisibleRange(),
+        touched:viewTouched,scenarioKey:lastScenarioKey,projections:showingProjections,docked};
+    };
     let viewTimer;
     const rememberChartView=()=>{
       clearTimeout(viewTimer);

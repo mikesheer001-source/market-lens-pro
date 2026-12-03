@@ -118,3 +118,47 @@ test('a stale in-memory intraday series refreshes when Chart Lab is rendered aga
   await expect(page.locator('#readout time')).toHaveText(fresh[1].t.slice(0,16).replace('T',' '));
   expect(errors).toEqual([]);
 });
+
+test('a delayed intraday refresh keeps the zoom set while it was loading',async({page})=>{
+  const initial=[];
+  for(let day=2;day<=23;day++){
+    const weekday=new Date(Date.UTC(2026,10,day)).getUTCDay();
+    if(weekday===0||weekday===6)continue;
+    for(let n=0;n<26;n++)initial.push(fixture(new Date(Date.UTC(2026,10,day,14,30+n*15)).toISOString()));
+  }
+  let requests=0,release;
+  const wait=new Promise(resolve=>{release=resolve;});
+  await page.route('**/api/stocks/intraday?**',async route=>{
+    if(++requests===2)await wait;
+    return route.fulfill({json:{feed:'iex',bars:initial}});
+  });
+  const start=new Date('2026-11-24T18:00:00Z');
+  await page.clock.install({time:start});
+  await openLiveChart(page);
+  await page.locator('[data-timeframe="15m"]').click();
+  await expect(page.locator('.chart-data')).toContainText(initial.length+' 15m bars');
+  await page.clock.pauseAt(new Date(+start+12_000));
+  const chart=page.locator('#price-chart');
+  const canvas=await chart.locator('canvas').first().elementHandle();
+  const bounds=await chart.boundingBox();
+  const leftTime=async()=>{
+    await page.mouse.move(bounds.x+bounds.width*.16,bounds.y+100);
+    await page.clock.runFor(34);
+    return page.locator('#readout time').textContent();
+  };
+  const before=await leftTime();
+  await page.locator('[data-action="refresh-intraday"]').evaluate(button=>button.click());
+  await expect.poll(()=>requests).toBe(2);
+  expect(await canvas.evaluate(node=>node.isConnected)).toBe(true);
+  await page.mouse.move(bounds.x+bounds.width*.50,bounds.y+120);
+  await page.mouse.wheel(0,370);
+  const zoomed=await leftTime();
+  expect(zoomed<before).toBe(true);
+
+  release();
+  await expect.poll(()=>canvas.evaluate(node=>node.isConnected)).toBe(false);
+  await page.mouse.move(bounds.x+bounds.width*.30,bounds.y+100);
+  const epoch=time=>Date.parse(time.replace(' ','T')+'Z');
+  const after=await leftTime();
+  expect(Math.abs(epoch(after)-epoch(zoomed))).toBeLessThan((epoch(before)-epoch(zoomed))*.25);
+});
