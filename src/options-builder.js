@@ -1,7 +1,7 @@
 import {favoriteTrade,favoriteExpirations,matchFavoriteLegs} from './options-favorites.js';
 import {MAX_LEGS, PRESETS, boxRate, expirationTime, expiryPnl, expiryStats, initialDebit,
   netGreeks, quoteEstimates, scenarioPnl, optionsScenarioDate} from './options-payoff.js';
-import {nearestStrike, strikeDomain, strikeTargets, groupStrikeTargets} from './options-strike-ruler.js';
+import {nearestStrike, strikeDomain, strikeTargets, groupStrikeTargets, strikeRulerTicks, strikeRangeRequest, coversStrikeRange} from './options-strike-ruler.js';
 import {verticalSpreadMetrics} from './options-vertical.js';
 import {OPTIONS_DEVICE_KEY, OPTIONS_QUOTE_MAX_AGE_MS, getOptionsDevice, optionsApiUrl, requestOptions} from './options-api.js';
 
@@ -107,8 +107,9 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
   let quoteRequest, quoteTimer, quoteError = '', quoteAgeTimer;
   let message = '', spotSource = '', drag, rollFrom, resize, groupAnchor = null;
   let docked = false, legEditor = null;
-  const chains = new Map();
-  const rulerView={center:null,zoom:1};
+  const chains=new Map(),chainCoverage=new Map(),receivedCoverage=new WeakMap();
+  const rulerView={center:null,zoom:1,baseSpan:null};
+  let rulerLoading,rulerTimer,strikeGesture=0;
   let favorites=[],loadedFavorite=null;
   try{
     const stored=JSON.parse(localStorage.getItem(FAVORITES_KEY));
@@ -143,6 +144,10 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
   };
   const cancel = () => {
     clearTimeout(expiryTimer);
+    clearTimeout(rulerTimer);
+    rulerLoading?.abort();
+    rulerLoading=null;
+    strikeGesture++;
     expiryTimer = undefined;
     generation++;
     pending?.abort();
@@ -171,6 +176,7 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
     endGesture();
     chain = [];
     chains.clear();
+    chainCoverage.clear();
     rollFrom = null;
     expirations = [];
     state.legs = state.legs.map(leg => ({...leg,quote:null}));
@@ -216,13 +222,63 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
   function endRequest(current) {
     if (generation === current) pending = pendingChain = null;
   }
-  async function loadChain(expiry, signal, strikes = []) {
+  async function loadChain(expiry, signal, strikes = [], range) {
     const spot=numeric(state.price);
-    const width=spot>0 ? Math.min(1,Math.max(Number(state.width),
-      ...strikes.map(strike=>Math.abs(strike/spot-1)+.001))) : state.width;
-    return (await request('chain',{
-      symbol:state.symbol,expiry,center:state.price,width
-    },AbortSignal.any([signal,AbortSignal.timeout(15_000)]))).contracts || [];
+    const selection=range?strikeRangeRequest(range):{
+      center:spot,width:Math.min(1,Math.max(Number(state.width),...strikes.map(strike=>Math.abs(strike/spot-1)+.001)))
+    };
+    const {center,width}=selection;
+    const rows=(await request('chain',{symbol:state.symbol,expiry,center,width},
+      AbortSignal.any([signal,AbortSignal.timeout(15_000)]))).contracts || [];
+    receivedCoverage.set(rows,selection.coverage??{low:center*(1-width),high:center*(1+width)});
+    return rows;
+  }
+  function cacheChain(expiry,rows,extend=false){
+    const range=receivedCoverage.get(rows);
+    const previous=extend?chains.get(expiry)||[]:[];
+    const merged=extend?[...new Map([...previous,...rows].map(row=>[row.symbol,row])).values()]
+      .sort((a,b)=>a.strike-b.strike):rows;
+    const intervals=extend?chainCoverage.get(expiry)||[]:[];
+    chainCoverage.set(expiry,range?[...intervals,range]:intervals);
+    chains.set(expiry,merged);
+    return merged;
+  }
+
+  function loadRulerStrikes(bounds,dates){
+    if(!active()||!ownerToken||pending||expiryTimer!==undefined||Date.now()<nextPoll||!(numeric(state.price)>0))return null;
+    const range={low:clamp(bounds.low,.01,999_999.99),high:clamp(bounds.high,.02,1e6)};
+    const missing=[...new Set(dates)].filter(date=>expirations.includes(date)&&
+      !coversStrikeRange(chainCoverage.get(date)||[],range));
+    if(!missing.length)return null;
+    rulerLoading?.abort();
+    const controller=rulerLoading=new AbortController(),{signal}=controller;
+    const view=rulerDomain();
+    const pad=Math.max((range.high-range.low)*.18,view?(view.high-view.low)*.1:0,.01);
+    const requested={low:range.low-pad,high:range.high+pad};
+    return Promise.all(missing.map(async date=>[date,await loadChain(date,signal,[],requested)]))
+      .then(results=>{
+        if(signal.aborted||!active())return false;
+        for(const [date,rows] of results){
+          const merged=cacheChain(date,rows,true);
+          if(date===state.expiry)chain=merged;
+        }
+        renderChain();
+        return true;
+      }).catch(error=>{
+        if(!signal.aborted&&active())setMessage('Could not load more strikes. '+error.message);
+        return false;
+      }).finally(()=>{
+        if(rulerLoading===controller)rulerLoading=null;
+        controller.abort();
+      });
+  }
+  function queueRulerStrikes(){
+    clearTimeout(rulerTimer);
+    rulerTimer=setTimeout(()=>{
+      const domain=rulerDomain();
+      if(domain&&!drag)void loadRulerStrikes(domain,state.legs.length?
+        state.legs.map(leg=>leg.expiry):[state.expiry]);
+    },220);
   }
   function queueExpiryRefresh(delay,retry){
     clearTimeout(expiryTimer);
@@ -267,8 +323,7 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
       const strikes=rollFrom ? state.legs.filter(leg=>leg.symbol).map(leg=>Number(leg.strike)) : [];
       const data = await loadChain(state.expiry,signal,strikes);
       if (current !== generation) return;
-      chain = data;
-      chains.set(state.expiry, data);
+      chain = cacheChain(state.expiry,data);
       const rolled = rollLegs(data);
       setMessage(chain.some(row=>freshQuote(row.quote)) ? feedName+' · '+chain.length+' contracts' :
         'No indicative quotes within one hour in this strike range.');
@@ -362,7 +417,7 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
         const rows=legs.every(leg=>matchingContract(cached,leg,expiry))?cached:
           await loadChain(expiry,signal,legs.map(leg=>Number(leg.strike)));
         if(controller.signal.aborted||!active())return;
-        if(rows!==cached)chains.set(expiry,rows);
+        if(rows!==cached)cacheChain(expiry,rows,true);
         for(const leg of legs){
           const row=matchingContract(rows,leg,expiry);
           if(row)Object.assign(leg,{symbol:row.symbol,root:row.root,multiplier:row.multiplier,resolveQuote:false});
@@ -509,7 +564,7 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
   function rulerDomain() {
     const base=defaultRulerDomain();
     if(!base)return null;
-    const span=Math.min(999_999,(base.high-base.low)/rulerView.zoom);
+    const span=Math.min(999_999,(rulerView.baseSpan??(base.high-base.low))/rulerView.zoom);
     const center=rulerView.center??(base.low+base.high)/2;
     const low=clamp(center-span/2,.01,1e6-span);
     return {low,high:low+span};
@@ -517,8 +572,18 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
   const inRuler=(strike,{low,high})=>strike>=low&&strike<=high;
   function resetRuler(){
     rulerView.center=null;
+    rulerView.baseSpan=null;
     rulerView.zoom=1;
     $('strike-zoom').value=1;
+  }
+  function lockRulerScale({low,high}){
+    rulerView.baseSpan??=(high-low)*rulerView.zoom;
+  }
+  function followStrike(strike,domain){
+    if(!inRuler(strike,domain)){
+      lockRulerScale(domain);
+      rulerView.center=strike;
+    }
   }
   const positionPct = (strike,{low,high}) => 7 + 86 * clamp((strike-low)/(high-low),0,1);
   const strikeChip = (leg,i,side,color) => '<button type="button" class="options-strike-chip '+side+'" data-strike-leg="'+i+
@@ -541,7 +606,6 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
       ruler.innerHTML = '<div class="options-ruler-empty">Enter an underlying price or add a position to set the strike range.</div>';
       return;
     }
-    const {low,high} = domain;
     const spot = numeric(state.price), anchor = strategyAnchor();
     const visible = state.legs.map((leg,i)=>({leg,i})).filter(({leg}) => inRuler(Number(leg.strike),domain));
     const allValid=state.legs.length&&state.legs.every(leg=>numeric(leg.strike)>0);
@@ -549,8 +613,9 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
       positionPct(anchor,domain)+'%" aria-label="Move all option strikes" title="Drag to shift all legs together">'+
       '<span aria-hidden="true">'+(docked?'↕':'↔')+'</span><span data-group-value>'+esc(shortPrice.format(anchor))+'</span></button>':'';
     const panAttributes=' data-strike-pan tabindex="0" aria-label="Pan strike ruler with arrow keys"';
-    const ticks = Array.from({length:7},(_,i) => low+(high-low)*i/6).map((value,i) =>
-      '<span class="options-tick'+(i%2?' options-tick-minor':'')+'" style="--strike-x:'+positionPct(value,domain)+'%">'+
+    const pixels=docked?(ruler.querySelector('.options-dock-scale')?.clientHeight||268):ruler.clientWidth;
+    const ticks=strikeRulerTicks(domain,pixels*.86,docked?27:56).map(value=>
+      '<span class="options-tick" data-strike-tick="'+value+'" style="--strike-x:'+positionPct(value,domain)+'%">'+
       esc(shortPrice.format(value))+'</span>').join('');
     const spotMarker=inRuler(spot,domain)?'<span class="options-strike-spot" style="--strike-x:'+positionPct(spot,domain)+'%" title="'+esc('Underlying '+dollars(spot))+'"></span>':'';
     if(docked){
@@ -610,10 +675,15 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
   function targetsFor(leg,domain) {
     return strikeTargets(leg,contractsFor(leg),domain);
   }
-  function groupTargets(domain,anchor) {
-        const span=domain.high-domain.low;
-    return groupStrikeTargets(state.legs,contractsFor,
-      {low:Math.max(.01,Math.min(domain.low,anchor-span/2)),high:Math.max(domain.high,anchor+span/2)},anchor);
+  function groupTargets(domain,anchor,desired=anchor) {
+    const span=domain.high-domain.low;
+    const reference=state.legs.find(leg=>leg.symbol);
+    const shifts=reference?contractsFor(reference).filter(row=>row.type===reference.type&&row.root===reference.root)
+      .map(row=>anchor+row.strike-Number(reference.strike)):[];
+    return groupStrikeTargets(state.legs,contractsFor,{
+      low:Math.max(.01,Math.min(domain.low,desired-span/2,anchor-span/2,...shifts)),
+      high:Math.min(1e6,Math.max(domain.high,desired+span/2,anchor+span/2,...shifts))
+    },anchor);
   }
   function groupPreview(target,legs=state.legs) {
     return legs.map((leg,i)=>changedLeg(leg,target.rows[i]));
@@ -690,7 +760,7 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
         try{
           const rows=await loadChain(draft.expiry,request.signal,[draft.strike]);
           if(legEditor!==editor||request.signal.aborted||!active()||!$('leg-editor').open)return;
-          chains.set(draft.expiry,rows);
+          cacheChain(draft.expiry,rows,true);
           row=matchingContract(rows,draft,draft.expiry);
         }catch(error){
           if(!request.signal.aborted)status.textContent=error.message;
@@ -721,7 +791,8 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
     const track=event.target.closest('[data-strike-pan]');
     const measure=()=>docked?track.offsetHeight:$('ruler').getBoundingClientRect().width;
     const group=event.target.closest('[data-shift-group]');
-    if(group&&!drag&&(event.pointerType!=='mouse'||event.button===0)){
+    if(group){
+      strikeGesture++;
       const domain=rulerDomain(),anchor=strategyAnchor();
       drag={kind:'group',pointer:event.pointerId,domain,anchor,targets:groupTargets(domain,anchor),
         legs:state.legs.slice(),marker:group,startX:event.clientX,startY:event.clientY,width:measure()};
@@ -731,14 +802,16 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
     const marker = event.target.closest('[data-strike-leg]');
     if(!marker){
       if(!track)return;
+      strikeGesture++;
       const domain=rulerDomain();
       drag={kind:'pan',pointer:event.pointerId,domain,width:measure(),startX:event.clientX,startY:event.clientY,
-        previousCenter:rulerView.center};
+        previousCenter:rulerView.center,previousSpan:rulerView.baseSpan};
       $('ruler').setPointerCapture(event.pointerId);
       $('ruler').classList.add('is-panning');
       event.preventDefault();
       return;
     }
+    strikeGesture++;
     const i = Number(marker.dataset.strikeLeg);
     const leg = state.legs[i], domain = rulerDomain();
     const targets = targetsFor(leg,domain);
@@ -761,7 +834,9 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
     const dx = event.clientX-startX, dy = event.clientY-startY;
     if(drag.kind==='pan'){
       const shift=(docked?dy:-dx)/Math.max(1,width*.86)*(domain.high-domain.low);
+      lockRulerScale(domain);
       rulerView.center=clamp((domain.high+domain.low)/2+shift,.01,1e6);
+      drag.moved=true;
       renderRuler();
       return;
     }
@@ -769,7 +844,8 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
       if(!drag.intent&&Math.max(Math.abs(dx),Math.abs(dy))>=5)drag.intent=docked||Math.abs(dy)>Math.abs(dx)*1.5?'vertical':'horizontal';
       if(!drag.intent)return;
       const shift=docked||drag.intent==='vertical'?-dy:dx;
-      const target=nearestStrike(targets,drag.anchor+shift/Math.max(1,width*.86)*(domain.high-domain.low));
+      drag.desired=clamp(drag.anchor+shift/Math.max(1,width*.86)*(domain.high-domain.low),.01,1e6);
+      const target=nearestStrike(targets,drag.desired);
       if(!target||target===drag.target)return;
       drag.target=target;drag.groupPreview=groupPreview(target,drag.legs);
       marker.style.setProperty('--strike-x',positionPct(target.strike,domain)+'%');
@@ -794,11 +870,11 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
       marker.style.opacity = String(Math.max(0.2,1-Math.max(0,outward)/120));
       return;
     }
-    if (!drag.intent || !targets.length) return;
+    if (!drag.intent) return;
     const movement=docked?-dy:dx;
     if (!drag.preview && Math.abs(movement)<3) return;
-    const price = Number(leg.strike)+movement/Math.max(1,width*.86)*(domain.high-domain.low);
-    const row = nearestStrike(targets,price);
+    drag.desired=clamp(Number(leg.strike)+movement/Math.max(1,width*.86)*(domain.high-domain.low),.01,1e6);
+    const row=nearestStrike(targets,drag.desired);
     if (!row || row===drag.row) return;
     drag.row = row;
     drag.preview = changedLeg(leg,row);
@@ -808,60 +884,95 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
     marker.children[1].textContent = strikeLabel(drag.preview);
     refreshMarks();
   }
+  function settleStrikeDrag(gesture) {
+    const {kind,i,leg,domain,desired,anchor}=gesture;
+    const grouped=kind==='group';
+    const legs=grouped?state.legs:[leg];
+    const prices=grouped?legs.map(item=>Number(item.strike)+desired-anchor):[desired];
+    const edit=strikeGesture;
+    const position=()=>JSON.stringify(state.legs.map(({symbol,strike,side,expiry,type,root,quantity})=>
+      [symbol,strike,side,expiry,type,root,quantity]));
+    const original=position();
+    const apply=(loaded=false)=>{
+      if(!active()||edit!==strikeGesture||original!==position())return;
+      if(grouped){
+        const target=nearestStrike(groupTargets(domain,anchor,desired),desired);
+        if(target?.delta)followStrike(target.strike,domain);
+        commitGroup(target);
+        return;
+      }
+      const row=nearestStrike(targetsFor(leg,{low:Math.min(domain.low,desired),high:Math.max(domain.high,desired)}),desired);
+      if(row){
+        followStrike(row.strike,domain);
+        commitStrike(i,row,false);
+        if(loaded&&Number(leg.strike)===row.strike)setMessage('Already at the closest listed strike.');
+      }else{
+        setMessage('No listed strikes available for this leg in the loaded range.');
+        renderRuler();
+        refreshMarks();
+      }
+    };
+    clearTimeout(rulerTimer);
+    const range=loadRulerStrikes({low:Math.min(...prices),high:Math.max(...prices)},legs.filter(item=>item.symbol).map(item=>item.expiry));
+    if(range){
+      renderRuler();
+      refreshMarks();
+      setMessage('Loading more listed strikes…');
+      void range.then(loaded=>{
+        if(loaded)apply(true);
+      });
+    }else apply();
+  }
   function endDrag(event) {
     if (!drag || event.pointerId !== drag.pointer) return;
-    if(drag.kind==='pan'){
-      if(event.type==='pointercancel')rulerView.center=drag.previousCenter;
-      endGesture();
-      $('ruler').classList.remove('is-panning');
+    const gesture=drag;
+    const {kind,i,intent,leg,startX,startY,desired}=gesture;
+    endGesture();
+    if(kind==='pan'){
+      if(event.type==='pointercancel'){
+        rulerView.center=gesture.previousCenter;
+        rulerView.baseSpan=gesture.previousSpan;
+      }else if(gesture.moved)queueRulerStrikes();
       renderRuler();
       return;
     }
-    if(drag.kind==='group'){
-      const {target,intent}=drag;endGesture();
-      if(event.type==='pointerup'&&intent)return commitGroup(target);
-      renderRuler();refreshMarks();return;
+    if(event.type==='pointerup'&&intent==='remove'){
+      const dx=event.clientX-startX,dy=event.clientY-startY;
+      const across=docked?dx:dy,along=docked?dy:dx;
+      const outward=leg.side==='buy'?-across:across;
+      if(outward>40&&outward>Math.abs(along)*1.35)return removeLeg(i);
     }
-    const {i,row,intent,leg,startX,startY,targets} = drag;
-    const dx = event.clientX-startX, dy = event.clientY-startY;
-    const across=docked?dx:dy, along=docked?dy:dx;
-    const outward=leg.side==='buy'?-across:across;
-    endGesture();
-    if (event.type==='pointerup' && intent==='remove' && outward>40 && outward>Math.abs(along)*1.35)
-      return removeLeg(i);
-    if (event.type==='pointerup' && intent==='strike' && !targets.length)
-      setMessage('Load contracts for this leg’s expiration to drag its strike.');
-    if (event.type==='pointerup' && intent==='strike' && row) commitStrike(i,row,false);
-    else {
-      renderRuler();
-      refreshMarks();
-    }
+    if(event.type==='pointerup'&&Number.isFinite(desired))return settleStrikeDrag(gesture);
+    renderRuler();
+    refreshMarks();
   }
   function keyboardStrike(event) {
     if(event.target.matches('[data-strike-pan]')&&['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(event.key)){
       event.preventDefault();
-      const {low,high}=rulerDomain();
+      const domain=rulerDomain(),{low,high}=domain;
+      lockRulerScale(domain);
       const direction=['ArrowLeft','ArrowDown'].includes(event.key)?-1:1;
       rulerView.center=clamp((low+high)/2+direction*(high-low)/5,.01,1e6);
       renderRuler();
       $('ruler').querySelector('[data-strike-pan]').focus({preventScroll:true});
+      queueRulerStrikes();
       return;
     }
     if(event.target.closest('[data-shift-group]')&&['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(event.key)){
-      event.preventDefault();const anchor=strategyAnchor(),targets=groupTargets(rulerDomain(),anchor);
+      event.preventDefault();const domain=rulerDomain(),anchor=strategyAnchor(),targets=groupTargets(domain,anchor);
       const lower=['ArrowLeft','ArrowDown'].includes(event.key);
       const row=lower?targets.findLast(t=>t.strike<anchor):targets.find(t=>t.strike>anchor);
-      if(row)commitGroup(row,true);else setMessage('No further shared strike shift available in the loaded chain.');
+      if(row){followStrike(row.strike,domain);commitGroup(row,true);}else setMessage('No further shared strike shift available in the loaded chain.');
       return;
     }
     const marker = event.target.closest('[data-strike-leg]');
     if (!marker || !(docked?['ArrowDown','ArrowUp']:['ArrowLeft','ArrowRight']).includes(event.key)) return;
     event.preventDefault();
     const i = Number(marker.dataset.strikeLeg), leg = state.legs[i];
-    const targets = targetsFor(leg,rulerDomain());
+    const domain=rulerDomain(),targets=targetsFor(leg,domain);
     const row = ['ArrowLeft','ArrowDown'].includes(event.key) ? targets.findLast(row=>row.strike<Number(leg.strike)) :
       targets.find(row=>row.strike>Number(leg.strike));
-    if (row) commitStrike(i,row,true);
+    if(row){followStrike(row.strike,domain);commitStrike(i,row,true);}
   }
 
   function verticalRoot() {
@@ -1133,7 +1244,7 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
       }
     }
     if(chosenChains){
-      for(const [expiry,rows] of chosenChains)chains.set(expiry,rows);
+      for(const [expiry,rows] of chosenChains)cacheChain(expiry,rows);
       chain=chosenChains.get(date);
     }
     state.legs=legs;
@@ -1164,7 +1275,7 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
     if (chain.length && definition.some(leg => leg[4]) && expirations.includes(second)) {
       const current = generation;
       pending = new AbortController();
-      try { farChain = await loadChain(second,pending.signal); if (current === generation) chains.set(second,farChain); }
+      try { farChain = await loadChain(second,pending.signal); if (current === generation) cacheChain(second,farChain); }
       catch (error) { if (current === generation) setMessage(error.message); }
       finally { endRequest(current); }
       if (current !== generation) return;
@@ -1381,9 +1492,11 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
     if(ob==='strike-zoom'){
       const domain=rulerDomain();
       if(domain){
+        lockRulerScale(domain);
         rulerView.center=(domain.low+domain.high)/2;
         rulerView.zoom=Number(el.value);
         renderRuler();
+        queueRulerStrikes();
       }
       return;
     }
@@ -1538,7 +1651,7 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
       '<button type="button" class="btn small" data-quick-type="put" data-quick-side="sell"><span>Sell</span> Put</button></div>'+
       '<div class="options-strike-workspace"><div data-ob="ruler" class="options-ruler" role="group" aria-label="Strike ruler"></div>'+
       '<div class="options-dock-date" data-ob="dock-date"></div><div data-ob="dock-expirations"></div>'+
-      '<div class="options-strike-view"><label>Strike zoom <input data-ob="strike-zoom" type="range" min="0.5" max="4" step="0.25" value="'+rulerView.zoom+'"></label>'+
+      '<div class="options-strike-view"><label>Strike zoom <input data-ob="strike-zoom" type="range" min="0.5" max="4" step="0.05" value="'+rulerView.zoom+'"></label>'+
       '<button type="button" class="btn small" data-ob="ruler-reset">Reset view</button></div></div></div>'+
       '<div class="panel-body options-payoff">'+
       '<div class="options-payoff-head"><h2>Payoff</h2><div class="options-view-switch" role="group" aria-label="Payoff view">'+

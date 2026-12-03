@@ -51,3 +51,33 @@ export function groupStrikeTargets(legs, contractsFor, domain, anchor) {
   }
   return targets.sort((a,b)=>a.strike-b.strike);
 }
+
+// Anchor marks to the strike price grid. Change the interval only when the
+// current one would put labels too close together.
+export function strikeRulerTicks({low,high},pixels,minimumLabelSpacing) {
+  const raw=(high-low)*minimumLabelSpacing/Math.max(pixels,minimumLabelSpacing);
+  if(!(raw>0))return [];
+  const unit=10**Math.floor(Math.log10(raw));
+  const step=Math.max(.01,unit*([1,2,5,10].find(value=>value*unit>=raw)??10));
+  const from=Math.ceil((low-1e-8)/step),to=Math.floor((high+1e-8)/step);
+  return Array.from({length:Math.max(0,to-from+1)},(_,i)=>Number(((i+from)*step).toFixed(2)));
+}
+
+export function strikeRangeRequest({low,high}){
+  low=Math.max(.01,low);
+  high=Math.min(1e6,Math.max(low+.01,high));
+  const center=(low+high)/2;
+  const width=Math.min(1,Math.max(.01,(high-low)/(2*center)));
+  return {center,width,coverage:{low:center*(1-width),high:center*(1+width)}};
+}
+
+export function coversStrikeRange(intervals,{low,high}){
+  let edge=low;
+  for(const interval of [...intervals].sort((a,b)=>a.low-b.low)){
+    if(interval.high<edge-1e-6)continue;
+    if(interval.low>edge+1e-6)return false;
+    edge=interval.high;
+    if(edge>=high-1e-6)return true;
+  }
+  return false;
+}

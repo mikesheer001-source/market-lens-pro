@@ -557,3 +557,52 @@ test('stars and reloads a calendar near its saved deltas, then pans, zooms and s
   await dock.getByRole('button',{name:'Reset view'}).click();
   await expect(zoom).toHaveValue('1');
 });
+
+test('zoom spaces fixed price ticks and loads farther strikes for the dock grabber',async({page})=>{
+  const expiry=new Date(Date.now()+21*86_400_000).toISOString().slice(0,10);
+  const time=new Date().toISOString();
+  const rows=Array.from({length:17},(_,i)=>60+i*5).map(strike=>({
+    symbol:'SPY'+expiry+strike,root:'SPY',expiry,strike,type:'call',multiplier:100,quote:{bid:2,ask:3,time}
+  }));
+  let loaded80=false;
+  await page.route('**/api/options/**',route=>{
+    const url=new URL(route.request().url());
+    if(url.pathname.endsWith('/device'))return route.fulfill({status:204});
+    if(url.pathname.endsWith('/expirations'))return route.fulfill({json:{feed:'indicative',expirations:[expiry],
+      underlying:{value:100,time,feed:'IEX'}}});
+    if(url.pathname.endsWith('/chain')){
+      const center=Number(url.searchParams.get('center')),width=Number(url.searchParams.get('width'));
+      const contracts=rows.filter(row=>row.strike>=center*(1-width)&&row.strike<=center*(1+width));
+      loaded80||=contracts.some(row=>row.strike===80);
+      return route.fulfill({json:{feed:'indicative',contracts}});
+    }
+    return route.fulfill({json:{feed:'indicative',quotes:Object.fromEntries(rows.map(row=>[row.symbol,row.quote]))}});
+  });
+  await page.goto('./#options-setup='+'b'.repeat(64));
+  await page.locator('.sidebar [data-tab="charts"]').click();
+  await page.locator('[data-action="chart-options-toggle"]').click();
+  const dock=page.locator('#chart-options-dock');
+  await expect(dock.locator('[data-ob=status]')).toContainText('6 contracts');
+  await dock.getByRole('button',{name:'Buy Call',exact:true}).click();
+  await dock.getByRole('button',{name:'Sell Call',exact:true}).click();
+  const zoom=dock.getByRole('slider',{name:'Strike zoom'});
+  const tick=strike=>dock.locator('[data-strike-tick="'+strike+'"]');
+  const gap=async()=>Math.abs((await tick(105).boundingBox()).y-(await tick(95).boundingBox()).y);
+  const before=await gap();
+  await zoom.fill('0.9');
+  await expect.poll(gap).toBeLessThan(before);
+  await expect.poll(gap).toBeGreaterThan(before*.85);
+  await zoom.fill('0.5');
+  await expect(tick(95)).toHaveCount(0);
+  await expect(tick(80)).toBeVisible();
+  await expect.poll(()=>loaded80).toBe(true);
+
+  const grabber=dock.getByRole('button',{name:'Move all option strikes'});
+  await grabber.scrollIntoViewIfNeeded();
+  const start=await grabber.boundingBox(),target=await tick(80).boundingBox();
+  await page.mouse.move(start.x+start.width/2,start.y+start.height/2);
+  await page.mouse.down();
+  await page.mouse.move(start.x+start.width/2,target.y+target.height/2,{steps:8});
+  await page.mouse.up();
+  for(const i of [1,2])await expect(dock.getByLabel('Leg '+i+' strike',{exact:true})).toHaveValue('80');
+});
