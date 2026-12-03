@@ -53,7 +53,7 @@ test('anchors the sideways payoff to the scenario date and keeps the dot at the 
   });
   const expiry='2026-12-19';
   const unquotedExpiry='2026-12-26';
-  const quoteTime=new Date(now.getTime()-12*60_000).toISOString();
+  const quoteTime=new Date(now.getTime()-55*60_000).toISOString();
   const symbols=['SPY'+expiry+'C100','SPY'+expiry+'C105'];
   const bars=[99,102,110].map((close,index)=>({
     t:new Date(Date.UTC(2026,10,24+index,21)).toISOString(),

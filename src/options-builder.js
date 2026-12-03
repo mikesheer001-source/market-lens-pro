@@ -260,7 +260,7 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
       chains.set(state.expiry, data);
       const rolled = rollLegs(data);
       setMessage(chain.some(row=>freshQuote(row.quote)) ? feedName+' · '+chain.length+' contracts' :
-        'No indicative quotes within 15 minutes in this strike range.');
+        'No indicative quotes within one hour in this strike range.');
       if (rolled) setMessage(message+' · '+rolled);
       setLegQuotes(new Map(chain.map(row=>[row.symbol,freshQuote(row.quote)])));
       renderQuoteViews();
@@ -1353,7 +1353,7 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
       '<label class="field">Expiration<select data-ob="expiry"></select></label>'+
       '<label class="field">Strike window<select data-ob="width">'+[['0.05','±5%'],['0.10','±10%'],['0.15','±15%'],['0.30','±30%'],['0.6','±60%']].map(([v,label])=>option(v,label,v===state.width)).join('')+
       '</select></label><button type="button" class="btn" data-ob="refresh-chain">Load chain</button>'+
-      '<span class="section-note">Alpaca indicative options quotes · up to 15 minutes old</span></div>'+
+      '<span class="section-note">Alpaca indicative options quotes · up to one hour old</span></div>'+
       '<div class="table-wrap options-chain"><table class="data-table"><thead><tr><th>Type</th><th>Strike</th><th>Bid / ask</th><th>Quote time</th><th>IV</th><th>Open interest</th><th></th></tr></thead><tbody data-ob="chain"></tbody></table></div></div>'+
       '<dialog class="options-leg-editor" data-ob="leg-editor" aria-labelledby="leg-edit-title"></dialog>';
     root.addEventListener('click',action);

@@ -73,7 +73,7 @@ export function chartOptionsPnl(snapshot,symbol,bars,now=Date.now(),maxQuoteAgeM
       !Number.isFinite(quoteTime))
       return unavailable('missing-live-quotes','Recent bid/ask quotes are required for every option leg.');
     if(quoteTime>now+60_000||now-quoteTime>maxQuoteAgeMs)
-      return unavailable('stale-live-quotes','An option quote is outside the 15-minute window. Quotes refresh automatically.');
+      return unavailable('stale-live-quotes','An option quote is older than one hour. Quotes refresh automatically.');
     quoteTimes.push(quoteTime);
   }
   const debit=positionDebit(inputs);

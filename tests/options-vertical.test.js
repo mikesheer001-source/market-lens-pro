@@ -42,7 +42,7 @@ test('rejects mismatched, naked, stale or unquoted vertical legs',()=>{
  assert.match(verticalSpreadMetrics(legs.map((x,i)=>({...x,type:i?'put':'call'})),0,now).reason,/same option type/);
  assert.match(verticalSpreadMetrics(legs.map((x,i)=>({...x,quantity:i?2:1})),0,now).reason,/same valid whole-number/);
  assert.match(verticalSpreadMetrics(legs.map(x=>({...x,quote:null})),0,now).reason,/Recent bid/);
- assert.match(verticalSpreadMetrics(legs.map(x=>({...x,quote:quote(1,2)})),0,now+900_001).reason,/Recent bid/);
+ assert.match(verticalSpreadMetrics(legs.map(x=>({...x,quote:quote(1,2)})),0,now+3_600_001).reason,/Recent bid/);
  assert.match(verticalSpreadMetrics(legs,-1,now).reason,/valid fee/);
 });
 test('accepts live midpoint premiums and rejects invalid entry assumptions',()=>{

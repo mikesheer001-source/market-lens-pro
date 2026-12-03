@@ -407,7 +407,7 @@ test('the chart dock resolves edited contracts and clears stale or failed live q
     requests.push(...symbols);
     if(deny)return route.fulfill({status:502,json:{error:'Alpaca indicative quotes unavailable.'}});
     const quotes=Object.fromEntries(symbols.map(symbol=>[symbol,{
-      bid:5,ask:6,time:symbol===contracts[2].symbol&&!recovered?new Date(now-16*60_000).toISOString():new Date(now-12*60_000).toISOString()
+      bid:5,ask:6,time:symbol===contracts[2].symbol&&!recovered?new Date(now-61*60_000).toISOString():new Date(now-55*60_000).toISOString()
     }]));
     return route.fulfill({json:{feed:'indicative',quotes}});
   });

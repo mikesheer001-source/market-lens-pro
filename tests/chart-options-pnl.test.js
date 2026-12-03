@@ -48,7 +48,7 @@ test('requires fresh live bid/ask quotes for every leg and rejects stale or miss
   const selected=position();
   selected.legs[1].quote=null;
   assert.equal(chartOptionsPnl(selected,'SPY',bars,now).status,'missing-live-quotes');
-  selected.legs[1].quote=quote(1,2,now-900_001);
+  selected.legs[1].quote=quote(1,2,now-3_600_001);
   assert.equal(chartOptionsPnl(selected,'SPY',bars,now).status,'stale-live-quotes');
   selected.legs[1].quote=quote(1,2,now);
   selected.legs[1].quote.bid=3;
@@ -80,7 +80,7 @@ test('rejects wrong-symbol, empty, invalid-premium and expired positions',()=>{
 
 test('sideways expiry payoff uses entry prices and keeps working when the live mark is stale',()=>{
   const snapshot=position();
-  snapshot.legs[1].quote=quote(1,2,now-900_001);
+  snapshot.legs[1].quote=quote(1,2,now-3_600_001);
   const curve=chartOptionsPayoff(snapshot,'SPY',now);
   assert.equal(curve.mode,'expiry');
   assert.deepEqual(curve.breakevens,[101]);
