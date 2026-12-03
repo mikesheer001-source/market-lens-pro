@@ -64,7 +64,9 @@ export function optionsScenarioDate(legs, {time=100,iv=25,shift=0,rate=4,dividen
   const expiry = Math.min(...legs.map(leg => leg.expiresAt));
   const single = legs.every(leg => leg.expiresAt === expiry);
   const start = Math.min(now,expiry);
-  const at = Math.round(start+(expiry-start)*time/100);
+  const position=Number(time);
+  const fraction=Number.isFinite(position)?Math.min(100,Math.max(0,position))/100:1;
+  const at = Math.round(start+(expiry-start)*fraction);
   const validModel = [iv,shift,rate,dividend].every(Number.isFinite) && iv > 0 && iv <= 500 &&
     Math.abs(shift)<=500 && Math.abs(rate)<=100 && dividend>=0 && dividend<=100;
   return {expiry,single,start,at,validModel,model:{iv:iv/100,shift:shift/100,rate:rate/100,dividend:dividend/100}};

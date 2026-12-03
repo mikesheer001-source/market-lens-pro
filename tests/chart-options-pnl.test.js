@@ -95,6 +95,12 @@ test('the scenario date reprices the chart curve and supports mixed expirations'
   const today=chartOptionsPayoff(snapshot,'SPY',now);
   assert.equal(today.mode,'modeled');
   assert.equal(today.date,now);
+  snapshot.scenario.time=50.1;
+  assert.equal(chartOptionsPayoff(snapshot,'SPY',now).date,Math.round(now+.501*(terminal.date-now)));
+  snapshot.scenario.time=-10;
+  assert.equal(chartOptionsPayoff(snapshot,'SPY',now).date,now);
+  snapshot.scenario.time=110;
+  assert.equal(chartOptionsPayoff(snapshot,'SPY',now).date,terminal.date);
   assert.notEqual(today.pnlAt(110),terminal.pnlAt(110));
   snapshot.legs[1].expiry='2026-12-19';
   snapshot.legs[1].quote=null;
@@ -124,7 +130,7 @@ test('shortens unbounded payoff tails and draws a continuation arrow in the payo
     const context={
       save(){},restore(){},fillText(){},fillRect(){},measureText(){return {width:12};},
       beginPath(){this.path=[];},moveTo(x,y){this.path.push([x,y]);},lineTo(x,y){this.path.push([x,y]);},
-      stroke(){if(this.lineWidth===2)strokes.push({color:this.strokeStyle,path:this.path});}
+      stroke(){strokes.push({width:this.lineWidth,color:this.strokeStyle,path:this.path});}
     };
     const series={priceToCoordinate:price=>500-price,coordinateToPrice:y=>500-y};
     const layer=optionsPayoffPrimitive(series,()=>({payoff,spot:0,dateX:()=>50}),{});
@@ -132,15 +138,21 @@ test('shortens unbounded payoff tails and draws a continuation arrow in the payo
       draw({context,mediaSize:{width:800,height:437}})});
     return strokes;
   };
-  assert.deepEqual(arrows(chartOptionsPayoff(snapshot,'SPY',now)),[]);
+  assert.deepEqual(arrows(chartOptionsPayoff(snapshot,'SPY',now)).filter(stroke=>stroke.width===2),[]);
   for(const [side,direction,color] of [['buy',1,'#49d79d'],['sell',-1,'#f08b82']]){
     const leg={...snapshot.legs[0],side};
     const payoff=chartOptionsPayoff({...snapshot,legs:[leg]},'SPY',now);
     assert.equal(payoff.tailDirection,direction);
-    const [arrow]=arrows(payoff);
+    assert.equal(payoff.cappedMagnitude,250);
+    const strokes=arrows(payoff);
+    const arrow=strokes.find(stroke=>stroke.width===2);
+    const capped=strokes.find(stroke=>stroke.width===2.5&&stroke.color!==color);
     assert.equal(arrow.color,color);
     assert.equal(arrow.path.length,3);
-    assert.ok(arrow.path[1][1]>380,'draw the tip near the breakeven, well below the top of the chart');
+    const cappedWidth=Math.max(...capped.path.map(point=>point[0]))-50;
+    const arrowWidth=arrow.path[1][0]-50;
+    assert.ok(Math.abs(arrowWidth-3*cappedWidth)<.01,'place the tip at three times the capped width');
+    assert.ok(arrow.path[1][1]>380,'draw the tip near the payout range, below the chart top');
   }
 });
 

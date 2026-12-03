@@ -688,6 +688,8 @@ tr[data-vol-symbol] td:nth-child(3){min-width:138px}
 .options-dock-date { border-inline-start:1px solid var(--border); text-align:center; padding:5px; }
 .options-dock-date .field { justify-items:center; gap:3px; font-size:11px; }
 .options-dock-date output { white-space:normal; font-size:10px; }
+.options-scenario-endpoint { display:none; }
+.options-dock-date .options-scenario-endpoint { display:block; color:var(--muted); font-size:10px; }
 .options-dock-date input[type=range] { writing-mode:vertical-lr; direction:rtl; inline-size:174px; block-size:26px; padding:0; accent-color:var(--blue); }
 @container (max-width:330px) {
   .options-dock-marker .options-strike-chip { width:54px; }

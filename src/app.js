@@ -2686,11 +2686,18 @@ async function initApp(){
       return view;
     });
     function syncPayoffTimeline(payoff){
-      const horizon=payoff?.available?dateOnAxis(payoff.expiry):null;
+      const horizon=payoff?.available?payoff.expiry:null;
       if(horizon!==payoffHorizon){
         payoffHorizon=horizon;
         const range=timeScale.getVisibleLogicalRange();
-        const slots=horizon==null?[]:projectionChartSlots(latest.time,timeframe,horizon,2);
+        const slots=horizon==null?[]:projectionChartSlots(latest.time,timeframe,dateOnAxis(horizon),2);
+        if(intraday&&horizon!=null){
+          const close=Math.floor(horizon/1000);
+          if(close>latest.time&&!slots.includes(close)){
+            slots.push(close);
+            slots.sort((a,b)=>a-b);
+          }
+        }
         if(!payoffTimeline&&slots.length){
           payoffTimeline=chart.addSeries(LineSeries,{visible:false,priceLineVisible:false,lastValueVisible:false});
         }

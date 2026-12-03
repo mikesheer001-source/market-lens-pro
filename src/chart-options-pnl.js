@@ -59,7 +59,19 @@ export function chartOptionsPayoff(snapshot,symbol,now=Date.now()){
   const breakevens=exact?expirationBreakevens(legs,debit):[];
   const knots=[...legs.map(leg=>leg.strike),...breakevens];
   const tailDirection=Math.sign(legs.reduce((total,leg)=>total+(leg.type==='call'?units(leg):0),0));
-  return {available:true,tailDirection,mode:exact?'expiry':'modeled',date,expiry,pnlAt,breakevens,knots};
+  let cappedMagnitude=0;
+  if(tailDirection){
+    if(exact){
+      const {low,high}=expiryStats(legs,debit);
+      cappedMagnitude=Math.max(0,tailDirection>0?-low:high);
+    }else{
+      // The model can turn between strikes, so also sample prices between and above the strikes.
+      const upper=Math.max(...knots)*2;
+      const prices=[...knots,...Array.from({length:65},(_,i)=>i*upper/64)];
+      cappedMagnitude=Math.max(0,...prices.map(price=>-tailDirection*pnlAt(price)));
+    }
+  }
+  return {available:true,tailDirection,cappedMagnitude,mode:exact?'expiry':'modeled',date,expiry,pnlAt,breakevens,knots};
 }
 
 /** Quote-verified expiration payoff and current bid/ask liquidation P&L. */

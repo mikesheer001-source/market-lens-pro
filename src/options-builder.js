@@ -1400,7 +1400,11 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
       if (estimates?.mid!=null) metrics.push(['Annualized at quote midpoint',pct(boxRate(legs,estimates.mid,now,expiry)?.annualized)]);
     }
     $('metrics').innerHTML = metrics.map(([label,value]) => '<div><small>'+esc(label)+'</small><strong>'+esc(value)+'</strong></div>').join('');
+    const scenarioSlider=$('scenario-time'),dateOutput=$('date-output');
+    scenarioSlider.disabled=!validModel||expiry<=now;
     if (!validModel && !single) {
+      dateOutput.textContent='Unavailable';
+      scenarioSlider.removeAttribute('aria-valuetext');
       $('plot').hidden = false;
       $('plot').textContent = 'Enter valid IV, rate, and dividend inputs for mixed expirations.';
       $('range').hidden = true;
@@ -1422,11 +1426,11 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
     $('plot').innerHTML = graph({width,price,high,low,points,expiry:!allowFuture,pointAt,focus,roots:stats?.roots || [],
       marker:single?'Expiration payoff':'First expiry model'});
     $('range').hidden = false;
-    $('date-output').textContent = (allowFuture || at === expiry ? usTime(at) : usTime(expiry)) +
-      (!validModel ? ' · Enter valid model inputs for earlier dates' : '');
+    const shownDate=usTime(validModel?at:expiry);
+    $('scenario-end').textContent=single?'Expiry':'First expiry';
+    dateOutput.textContent=shownDate+(!validModel?' · Fix pricing assumptions to model earlier dates':'');
+    scenarioSlider.setAttribute('aria-valuetext',shownDate);
     $('price-output').textContent = dollars(focus)+' underlying · '+dollars(pointAt)+' P&L';
-    $('scenario-time').disabled = expiry <= now;
-    $('scenario-time').setAttribute('aria-valuetext',usTime(allowFuture || at === expiry ? at : expiry));
     $('range-output').textContent = '±'+state.chartRange+'%';
     $('iv-output').textContent = (shift > 0 ? '+' : '')+num(shift,0)+' pp';
     $('plot').hidden = state.view === 'table';
@@ -1646,7 +1650,9 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
       refreshMarks();
     }
     if (ob==='scenario-price' || ob==='scenario-time') {
-      state[ob==='scenario-price'?'focus':'time'] = Number(el.value);
+      const field=ob==='scenario-price'?'focus':'time',value=Number(el.value);
+      if(state[field]===value)return;
+      state[field]=value;
       refreshMarks();
     }
   }
@@ -1710,7 +1716,10 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
       '<div class="options-metrics" data-ob="metrics"></div><div class="subtle options-payoff-greeks" data-ob="payoff-greeks"></div><div class="options-plot" data-ob="plot"></div>'+
       '<div class="table-wrap options-scenario-table" data-ob="grid" hidden></div>'+
       '<div class="options-ranges" data-ob="range" hidden>'+
-      '<label class="field options-date-control">Scenario date <output data-ob="date-output"></output><input data-ob="scenario-time" type="range" aria-label="Scenario date" min="0" max="100" value="'+state.time+'"></label>'+
+      '<label class="field options-date-control">Scenario date <output data-ob="date-output"></output>'+
+      '<small class="options-scenario-endpoint" data-ob="scenario-end" aria-hidden="true">Expiry</small>'+
+      '<input data-ob="scenario-time" type="range" aria-label="Scenario date" min="0" max="100" step="0.1" value="'+state.time+'">'+
+      '<small class="options-scenario-endpoint" aria-hidden="true">Today</small></label>'+
       '<label class="field">Price range <output data-ob="range-output"></output><input data-ob="chart-range" type="range" min="5" max="80" value="'+state.chartRange+'"></label>'+
       '<label class="field">IV shift <output data-ob="iv-output"></output><input data-ob="scenario-iv" type="range" min="-50" max="150" value="'+esc(state.shift)+'"></label>'+
       '<label class="field options-date-control">Scenario underlying price <output data-ob="price-output"></output><input data-ob="scenario-price" type="range" min="0" max="100" value="'+state.focus+'"></label></div>'+

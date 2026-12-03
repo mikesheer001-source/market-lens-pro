@@ -24,6 +24,25 @@ export function payoffDateBracket(times,date){
   return {start,end,fraction:(date-startMs)/(endMs-startMs)};
 }
 
+function payoffTailEnd(payoff,maxVisiblePrice){
+  const lastKnot=Math.max(...payoff.knots),direction=payoff.tailDirection;
+  if(!direction||!(maxVisiblePrice>lastKnot))return null;
+  const payoffInTail=price=>direction*payoff.pnlAt(price);
+  if(!(payoffInTail(maxVisiblePrice)>0))return null;
+  const target=3*payoff.cappedMagnitude;
+  const fallback=lastKnot+Math.max(lastKnot*.09,2);
+  if(!(target>0)||payoffInTail(lastKnot)>=target)
+    return Math.min(fallback,maxVisiblePrice);
+  if(payoffInTail(maxVisiblePrice)<target)return maxVisiblePrice;
+  let low=lastKnot,high=maxVisiblePrice;
+  for(let i=0;i<32;i++){
+    const mid=(low+high)/2;
+    if(payoffInTail(mid)>=target)high=mid;
+    else low=mid;
+  }
+  return high;
+}
+
 export function optionsPayoffPrimitive(series,readPayoff,timeScale,{labelDate=false,intraday=false}={}){
   let requestUpdate=()=>{};
   const renderer={draw(target){
@@ -48,10 +67,9 @@ export function optionsPayoffPrimitive(series,readPayoff,timeScale,{labelDate=fa
       ctx.lineTo(zero,height);
       ctx.stroke();
       if(!hasRoom){ctx.restore();return;}
-      const lastKnot=Math.max(spot||0,...payoff.knots);
-      const tailPrice=lastKnot+Math.max(lastKnot*.09,2);
-      const tailY=payoff.tailDirection?series.priceToCoordinate(tailPrice):null;
-      const shorten=tailY!=null&&tailY>top&&tailY<bottom-25&&
+      const tailPrice=payoffTailEnd(payoff,series.coordinateToPrice(top));
+      const tailY=tailPrice==null?null:series.priceToCoordinate(tailPrice);
+      const shorten=tailY!=null&&tailY>top&&tailY<bottom&&
         Math.sign(payoff.pnlAt(tailPrice))===payoff.tailDirection;
       const curveTop=shorten?tailY:top;
       const knots=payoff.knots.map(price=>series.priceToCoordinate(price)).filter(y=>y!=null&&y>curveTop&&y<bottom);
@@ -92,7 +110,7 @@ export function optionsPayoffPrimitive(series,readPayoff,timeScale,{labelDate=fa
       }
 
       const tip=rows[0];
-      if(payoff.tailDirection&&tip.price>lastKnot&&Math.sign(tip.pnl)===payoff.tailDirection){
+      if(tailPrice!=null&&tip.price>Math.max(...payoff.knots)&&Math.sign(tip.pnl)===payoff.tailDirection){
         const next=rows[Math.min(3,rows.length-1)];
         const tipX=x(tip.pnl);
         const angle=Math.atan2(tip.y-next.y,tipX-x(next.pnl));
