@@ -92,10 +92,10 @@ test('price alert and option strike overlays are independent, symbol-specific an
   await row(page,'options').getByRole('button',{name:'Open builder'}).click();
   const builder=panel(page,'options');
   await builder.getByLabel('Underlying reference price').fill('450');
-  await builder.getByRole('button',{name:'+ Buy Call',exact:true}).click();
+  await builder.getByRole('button',{name:'Buy Call',exact:true}).click();
   await expect(builder.getByLabel('Leg 1 strike',{exact:true})).toHaveValue('450');
   await expect(chart(page)).toHaveAttribute('data-workspace-strike-levels','1');
-  await builder.getByRole('button',{name:'+ Sell Put',exact:true}).click();
+  await builder.getByRole('button',{name:'Sell Put',exact:true}).click();
   await builder.getByLabel('Leg 2 strike',{exact:true}).fill('460');
   await expect(chart(page)).toHaveAttribute('data-workspace-strike-levels','2');
   await expect(row(page,'options')).toContainText('2 strike levels');

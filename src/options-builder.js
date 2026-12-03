@@ -1318,13 +1318,13 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
       '<button type="button" class="btn primary" data-vertical-action="apply">Replace positions with this spread</button></div>'+
       '<p class="section-note">Entry premiums start at the live bid/ask midpoint and remain editable. Max profit, max loss, breakeven and risk/reward use exact expiration intrinsic value and selected entry premiums, including fees. Applying replaces the current Options Builder position and updates the existing Chart Lab P&amp;L overlay.</p></div></section>'+
       '<div class="options-ruler-head"><h2>Strikes</h2><p class="options-horizontal-hint">Drag to move · Swipe away to remove · Hold to edit</p><p class="options-dock-hint">Drag vertically · Swipe outward · Hold to edit</p></div>'+
-      '<div class="options-dock-orders" data-ob="dock-orders"></div>'+
-      '<div class="options-quick-add buy" role="group" aria-label="Add buy legs"><button type="button" class="btn small" data-quick-type="call" data-quick-side="buy">+ Buy Call</button>'+
-      '<button type="button" class="btn small" data-quick-type="put" data-quick-side="buy">+ Buy Put</button></div>'+
+      '<div class="options-quick-add" role="group" aria-label="Add option legs">'+
+      '<button type="button" class="btn small" data-quick-type="call" data-quick-side="buy">Buy Call</button>'+
+      '<button type="button" class="btn small" data-quick-type="call" data-quick-side="sell"><span>Sell</span> Call</button>'+
+      '<button type="button" class="btn small" data-quick-type="put" data-quick-side="buy">Buy Put</button>'+
+      '<button type="button" class="btn small" data-quick-type="put" data-quick-side="sell"><span>Sell</span> Put</button></div>'+
       '<div class="options-strike-workspace"><div data-ob="ruler" class="options-ruler" role="group" aria-label="Strike ruler"></div>'+
-      '<div class="options-dock-date" data-ob="dock-date"></div><div data-ob="dock-expirations"></div></div>'+
-      '<div class="options-quick-add sell" role="group" aria-label="Add sell legs"><button type="button" class="btn small" data-quick-type="call" data-quick-side="sell">+ Sell Call</button>'+
-      '<button type="button" class="btn small" data-quick-type="put" data-quick-side="sell">+ Sell Put</button></div></div>'+
+      '<div class="options-dock-date" data-ob="dock-date"></div><div data-ob="dock-expirations"></div></div></div>'+
       '<div class="panel-body options-payoff">'+
       '<div class="options-payoff-head"><h2>Payoff</h2><div class="options-view-switch" role="group" aria-label="Payoff view">'+
       ['graph','table'].map(view => '<button type="button" data-scenario-view="'+view+'" aria-pressed="'+(state.view===view)+'">'+
@@ -1422,12 +1422,6 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
     else setup.after(expirations);
     if(docked && toolbar.parentElement!==setup)setup.append(toolbar);
     if(!docked && toolbar.parentElement===setup)setup.before(toolbar);
-    const orders=$('dock-orders'),buy=root.querySelector('.options-quick-add.buy'),sell=root.querySelector('.options-quick-add.sell');
-    if(docked&&buy.parentElement!==orders)orders.append(buy,sell);
-    if(!docked&&buy.parentElement===orders){
-      orders.after(buy);
-      $('ruler').parentElement.after(sell);
-    }
   }
   return {mount,chartPositions,setDocked(enabled,symbol){
     if(!active())return;

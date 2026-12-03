@@ -79,7 +79,7 @@ test('drags quoted legs between listed strikes and rolls to a tapped expiration'
   await page.goto('./#options-setup='+'b'.repeat(64));
   const builder = page.locator('#options-builder');
   await expect(builder.locator('[data-ob=status]')).toContainText('4 contracts');
-  await builder.getByRole('button',{name:'+ Buy Call',exact:true}).click();
+  await builder.getByRole('button',{name:'Buy Call',exact:true}).click();
   const ruler = builder.locator('[data-ob=ruler]');
   const marker = ruler.getByRole('button',{name:'Move leg 1 strike, 100C'});
   const bounds = await marker.boundingBox();
@@ -128,20 +128,28 @@ async function gotoBuilderWithGreeks(page) {
 
 test('sell legs are created from the quick buttons and flip the net entry to a credit', async ({page}) => {
   const builder = await gotoBuilderWithGreeks(page);
-  await builder.getByRole('button',{name:'+ Sell Call',exact:true}).click();
+  await builder.getByRole('button',{name:'Sell Call',exact:true}).click();
   await expect(builder.getByLabel('Leg 1 side')).toHaveValue('sell');
   await expect(builder.locator('[data-ob=metrics]')).toContainText('$350.00 credit');
-  await builder.getByRole('button',{name:'+ Sell Put',exact:true}).click();
+  await builder.getByRole('button',{name:'Sell Put',exact:true}).click();
   await expect(builder.getByLabel('Leg 2 side')).toHaveValue('sell');
   await expect(builder.locator('[data-ob=metrics]')).toContainText('$700.00 credit');
 });
 
-test('buy and sell controls and legs sit on opposite sides of the strike axis on mobile', async ({page}) => {
+test('quick controls group calls and puts and the legs retain their buy and sell lanes on mobile', async ({page}) => {
   await page.setViewportSize({width:390,height:844});
   const builder = await gotoBuilderWithGreeks(page);
-  const buy = builder.getByRole('button',{name:'+ Buy Call',exact:true});
-  const sell = builder.getByRole('button',{name:'+ Sell Put',exact:true});
+  const buy = builder.getByRole('button',{name:'Buy Call',exact:true});
+  const sell = builder.getByRole('button',{name:'Sell Put',exact:true});
   const axis = builder.locator('.options-strike-axis');
+  const buttons=builder.getByRole('group',{name:'Add option legs'}).getByRole('button');
+  await expect(buttons).toHaveText(['Buy Call','Sell Call','Buy Put','Sell Put']);
+  const [call,sellCall,put]=await buttons.evaluateAll(items=>
+    items.map(button=>({accent:getComputedStyle(button).color,background:getComputedStyle(button).backgroundColor,
+      action:button.firstElementChild?getComputedStyle(button.firstElementChild).color:null})));
+  expect(sellCall.background).toBe(call.background);
+  expect(put.background).not.toBe(call.background);
+  expect(sellCall.action).toBe(put.accent);
   await buy.click();
   await sell.click();
   const buyMarker = builder.locator('[data-strike-leg="0"]');
@@ -150,7 +158,7 @@ test('buy and sell controls and legs sit on opposite sides of the strike axis on
   expect(b.y+b.height).toBeLessThanOrEqual(a.y);
   expect(s.y).toBeGreaterThanOrEqual(a.y+a.height);
   expect((await buy.boundingBox()).y).toBeLessThan(b.y);
-  expect((await sell.boundingBox()).y).toBeGreaterThan(s.y);
+  expect((await sell.boundingBox()).y).toBeLessThan(b.y);
   await builder.locator('[data-flip="0"]').click();
   await expect(builder.locator('.options-strike-lanes.sell [data-strike-leg="0"]')).toBeVisible();
   await expect(builder.locator('.options-strike-lanes.buy [data-strike-leg]')).toHaveCount(0);
@@ -159,8 +167,8 @@ test('buy and sell controls and legs sit on opposite sides of the strike axis on
 
 test('strike chips delete only when swiped away from the axis', async ({page}) => {
   const builder = await gotoBuilderWithGreeks(page);
-  await builder.getByRole('button',{name:'+ Buy Call',exact:true}).click();
-  await builder.getByRole('button',{name:'+ Sell Call',exact:true}).click();
+  await builder.getByRole('button',{name:'Buy Call',exact:true}).click();
+  await builder.getByRole('button',{name:'Sell Call',exact:true}).click();
   const ruler = builder.locator('[data-ob=ruler]');
   await expect(ruler.getByRole('button',{name:/Remove leg/})).toHaveCount(0);
   const count = builder.locator('[data-ob=position-count]');
@@ -190,7 +198,7 @@ test('strike chips delete only when swiped away from the axis', async ({page}) =
 
 test('swiping a chip up removes it and dragging it sideways moves the strike', async ({page}) => {
   const builder = await gotoBuilderWithGreeks(page);
-  await builder.getByRole('button',{name:'+ Buy Call',exact:true}).click();
+  await builder.getByRole('button',{name:'Buy Call',exact:true}).click();
   const ruler = builder.locator('[data-ob=ruler]');
   let marker = ruler.getByRole('button',{name:'Move leg 1 strike, 100C'});
   let bounds = await marker.boundingBox();
@@ -201,7 +209,7 @@ test('swiping a chip up removes it and dragging it sideways moves the strike', a
   await page.mouse.up();
   await expect(builder.locator('[data-ob=position-count]')).toHaveText('0');
   await expect(builder.getByText('Add legs to see your strategy payoff.')).toBeVisible();
-  await builder.getByRole('button',{name:'+ Buy Call',exact:true}).click();
+  await builder.getByRole('button',{name:'Buy Call',exact:true}).click();
   marker = ruler.getByRole('button',{name:'Move leg 1 strike, 100C'});
   bounds = await marker.boundingBox();
   const rulerBox = await ruler.boundingBox();
@@ -315,7 +323,7 @@ test('the chart dock rolls same-expiry trades together and supports touch editin
 
 test('tapping B/S on a chip flips buy to sell and flips debit to credit', async ({page}) => {
   const builder = await gotoBuilderWithGreeks(page);
-  await builder.getByRole('button',{name:'+ Buy Call',exact:true}).click();
+  await builder.getByRole('button',{name:'Buy Call',exact:true}).click();
   await expect(builder.locator('[data-ob=metrics]')).toContainText('$350.00 debit');
   await builder.locator('[data-flip="0"]').click();
   await expect(builder.getByLabel('Leg 1 side')).toHaveValue('sell');
@@ -324,7 +332,7 @@ test('tapping B/S on a chip flips buy to sell and flips debit to credit', async 
 
 test('payoff shows Net Greeks from live quotes', async ({page}) => {
   const builder = await gotoBuilderWithGreeks(page);
-  await builder.getByRole('button',{name:'+ Buy Call',exact:true}).click();
+  await builder.getByRole('button',{name:'Buy Call',exact:true}).click();
   await expect(builder.locator('[data-ob=payoff-greeks]')).toContainText('Live Greeks');
   await expect(builder.locator('[data-ob=payoff-greeks]')).toContainText('Delta 50.00');
   await expect(builder.locator('[data-ob=greeks]')).toContainText('Delta 50.00');
@@ -339,7 +347,7 @@ test('moves a strike with touch on a narrow screen', async ({browser,baseURL}) =
     await page.locator('.mobile-more').getByRole('button',{name:'Options Builder'}).tap();
     const builder = page.locator('#options-builder');
     await builder.getByLabel('Underlying reference price').fill('100');
-    await builder.getByRole('button',{name:'+ Buy Call',exact:true}).tap();
+    await builder.getByRole('button',{name:'Buy Call',exact:true}).tap();
     const ruler = builder.locator('[data-ob=ruler]');
     const marker = ruler.getByRole('button',{name:'Move leg 1 strike, 100C'});
     await marker.scrollIntoViewIfNeeded();
@@ -408,7 +416,7 @@ test('the chart dock resolves edited contracts and clears stale or failed live q
   await page.locator('.sidebar [data-tab="charts"]').click();
   await page.locator('[data-action="chart-options-toggle"]').click();
   const dock=page.locator('#chart-options-dock');
-  await dock.getByRole('button',{name:'+ Buy Call',exact:true}).click();
+  await dock.getByRole('button',{name:'Buy Call',exact:true}).click();
   const cell=builder.locator('[data-quote-row="0"]');
   await expect(cell).toContainText('$5.00 / $6.00');
 
@@ -444,7 +452,7 @@ for(const mobile of [false,true]){
     await toggle.click();
     const dock=page.getByRole('complementary',{name:'Chart options builder'});
     const ruler=dock.getByRole('group',{name:'Strike ruler'});
-    await dock.getByRole('button',{name:'+ Buy Call',exact:true}).click();
+    await dock.getByRole('button',{name:'Buy Call',exact:true}).click();
     const slider=dock.getByRole('slider',{name:'Scenario date'});
     const dates=dock.getByRole('group',{name:'Available expirations'});
     const [strikeBox,sliderBox,dateBox]=await Promise.all([ruler.boundingBox(),slider.boundingBox(),dates.boundingBox()]);

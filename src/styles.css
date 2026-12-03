@@ -642,7 +642,7 @@ tr[data-vol-symbol] td:nth-child(3){min-width:138px}
 .options-ruler-head { display:grid; gap:3px; margin:12px 0 9px; }
 .options-ruler-head p { margin:3px 0 0; color:var(--muted); font-size:12px; }
 .options-ruler { padding:5px 0; min-width:0; }
-.options-dock-date,.options-dock-hint,.options-dock-setup,.options-dock-orders,[data-ob=dock-expirations] { display:none; }
+.options-dock-date,.options-dock-hint,.options-dock-setup,[data-ob=dock-expirations] { display:none; }
 .options-section-title { display:flex; justify-content:space-between; align-items:baseline; gap:8px; }
 .options-section-title small { color:var(--blue); font-size:11px; }
 .options-manual-expiry { width:min(100%,160px); }
@@ -669,7 +669,6 @@ tr[data-vol-symbol] td:nth-child(3){min-width:138px}
 #chart-options-dock .options-month button { width:100%; min-height:28px; padding:3px 5px; white-space:nowrap; text-align:left; font-size:12px; border:0; border-radius:5px; background:transparent; }
 #chart-options-dock .options-month button:hover { background:var(--surface2); }
 #chart-options-dock .options-month button[aria-pressed=true] { background:#1c302b; color:var(--green); box-shadow:inset 2px 0 var(--green); }
-#chart-options-dock .options-dock-orders { display:grid; grid-template-columns:1fr 1fr; gap:3px; }
 #chart-options-dock .options-quick-add { gap:3px; }
 #chart-options-dock .options-quick-add .btn.small { min-height:28px; padding:4px 2px; border:0; border-radius:5px; font-size:11px; }
 #chart-options-dock .options-strike-workspace { display:grid; grid-template-columns:minmax(0,1fr) clamp(58px,19%,82px) clamp(75px,23%,125px); gap:4px; }
@@ -736,10 +735,11 @@ tr[data-vol-symbol] td:nth-child(3){min-width:138px}
   #chart-options-dock .options-quick-add .btn.small,#chart-options-dock .options-month button { min-height:36px; }
 }
 .options-payoff-greeks { margin:8px 0; }
-.options-quick-add { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px; }
-.options-quick-add.buy { --leg-color:var(--green); }
-.options-quick-add.sell { --leg-color:var(--red); }
+.options-quick-add { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:6px; }
+.options-quick-add [data-quick-type=call] { --leg-color:var(--green); }
+.options-quick-add [data-quick-type=put] { --leg-color:var(--red); }
 .options-quick-add .btn.small { min-width:0; min-height:44px; padding:7px 5px; border-radius:8px; font-size:12px; color:var(--leg-color); border-color:color-mix(in srgb,var(--leg-color) 42%,var(--border)); background:color-mix(in srgb,var(--leg-color) 9%,var(--bg)); }
+.options-quick-add [data-quick-side=sell] span { color:var(--red); }
 .options-quick-add .btn.small:hover { border-color:var(--leg-color); background:color-mix(in srgb,var(--leg-color) 18%,var(--bg)); transform:none; }
 .options-quick-add .btn.small:focus-visible { outline:2px solid var(--leg-color); outline-offset:2px; }
 .options-strike-chip:focus-visible, .options-month button:focus-visible, .options-view-switch button:focus-visible {
