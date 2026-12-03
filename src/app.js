@@ -2738,9 +2738,11 @@ async function initApp(){
       const quoteMark=Number.isFinite(mark)?
         (activeOptionsPnl.feed==='indicative'?'Indicative ':'')+
         OPTION_QUOTE_METHODS[activeOptionsPnl.method]+' P&L '+signedPayoff(mark)+
-        ' as of '+payoffDateLabel(activeOptionsPnl.quoteTime,true):activeOptionsPnl?.reason;
+        ' as of '+payoffDateLabel(activeOptionsPnl.quoteTime,true):
+        activePayoff?.status==='awaiting-quote'?'':activeOptionsPnl?.reason;
       const scenario=Number.isFinite(value)?(activePayoff.mode==='expiry'?'Expiry ':'Modeled ')+
-        signedPayoff(value)+' at $'+format(latest.close):activePayoff?.reason;
+        signedPayoff(value)+' at $'+format(latest.close)+
+        (activePayoff.usesLastEntry?' (Last entry estimate)':''):activePayoff?.reason;
       const sign=Number.isFinite(value)?value:mark;
       node.className='chart-options-pnl-readout '+(Number.isFinite(sign)?(sign>=0?'positive':'negative'):'muted');
       node.textContent=[...new Set([scenario,quoteMark].filter(Boolean))].join(' · ');

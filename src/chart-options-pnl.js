@@ -1,4 +1,4 @@
-import {OPTION_QUOTE_METHODS,optionQuotePrice} from './options-quote-pricing.js';
+import {OPTION_QUOTE_METHODS,optionQuotePrice,AWAITING_OPTION_ENTRY} from './options-quote-pricing.js';
 import {OPTIONS_QUOTE_MAX_AGE_MS} from './options-api.js';
 import {expirationTime,expiryPnl,expiryStats,initialDebit,optionsScenarioDate,scenarioPnl} from './options-payoff.js';
 
@@ -29,8 +29,12 @@ function positionInputs(snapshot,symbol){
 }
 
 function positionDebit({legs,fee,packagePremium}){
-  if(packagePremium==null&&legs.some(leg=>leg.entry==null||leg.entry<0||leg.entry>1e6))
-    return unavailable('missing-premium','Enter each leg premium or a net package premium in Options Builder.');
+  if(packagePremium==null){
+    const missing=legs.filter(leg=>leg.entry==null||leg.entry<0||leg.entry>1e6);
+    if(missing.length)return missing.every(leg=>leg.awaitingEntry)?
+      unavailable('awaiting-quote',AWAITING_OPTION_ENTRY):
+      unavailable('missing-premium','Enter each manual leg premium or a net package premium in Options Builder.');
+  }
   const fees=legs.reduce((sum,leg)=>sum+fee*leg.quantity,0);
   const debit=packagePremium==null?initialDebit(legs,fee):packagePremium+fees;
   return Number.isFinite(debit)?debit:unavailable('invalid-premium','The selected position has an invalid entry premium.');
@@ -71,7 +75,9 @@ export function chartOptionsPayoff(snapshot,symbol,now=Date.now()){
       cappedMagnitude=Math.max(0,...prices.map(price=>-tailDirection*pnlAt(price)));
     }
   }
-  return {available:true,tailDirection,cappedMagnitude,mode:exact?'expiry':'modeled',date,expiry,pnlAt,breakevens,knots};
+  const usesLastEntry=inputs.packagePremium==null&&snapshot.quoteMethod==='mid'&&
+    legs.some(leg=>leg.entryMethod==='last'&&leg.awaitingEntry);
+  return {available:true,tailDirection,cappedMagnitude,mode:exact?'expiry':'modeled',date,expiry,pnlAt,breakevens,knots,usesLastEntry};
 }
 
 /** Quote-verified expiration payoff and current bid/ask liquidation P&L. */

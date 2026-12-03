@@ -401,7 +401,7 @@ test('the chart dock resolves edited contracts and clears stale or failed live q
     symbol:'SPY'+expiry+'C'+strike,root:'SPY',type:'call',expiry,strike,multiplier:100,quote
   }));
   const requests=[];
-  let deny=false,recovered=false;
+  let deny=false,recovered=false,hasLast=false;
   await page.route('**/api/options/**',route=>{
     const url=new URL(route.request().url());
     if(url.pathname.endsWith('/device'))return route.fulfill({status:204});
@@ -414,7 +414,8 @@ test('the chart dock resolves edited contracts and clears stale or failed live q
     requests.push(...symbols);
     if(deny)return route.fulfill({status:502,json:{error:'Alpaca indicative quotes unavailable.'}});
     const quotes=Object.fromEntries(symbols.map(symbol=>[symbol,{
-      bid:5,ask:6,time:symbol===contracts[2].symbol&&!recovered?new Date(now-61*60_000).toISOString():new Date(now-55*60_000).toISOString()
+      bid:5,ask:6,time:symbol===contracts[2].symbol&&!recovered?new Date(now-61*60_000).toISOString():new Date(now-55*60_000).toISOString(),
+      ...(hasLast?{last:5.25,tradeTime:new Date(now-30*60_000).toISOString()}:{})
     }]));
     return route.fulfill({json:{feed:'indicative',quotes}});
   });
@@ -434,11 +435,21 @@ test('the chart dock resolves edited contracts and clears stale or failed live q
   await expect(cell).toHaveText('No recent quote');
   await expect(builder.getByLabel('Leg 1 entry')).toHaveValue('');
   await expect(builder.locator('[data-ob=quote-status]')).toContainText('Recent indicative quotes unavailable');
+  const readout=page.locator('#options-pnl-readout');
+  await expect(readout).toHaveText('Waiting for a recent options quote. The entry premium fills automatically.');
+
+  hasLast=true;
+  await page.clock.fastForward(21_000);
+  await expect(cell).toContainText('Entry estimated from Last');
+  await expect(builder.getByLabel('Leg 1 entry')).toHaveValue('5.25');
+  await expect(readout).toContainText('Last entry estimate');
+  await expect(readout).toContainText('Recent bid/ask quotes are required');
 
   await page.locator('.sidebar [data-tab="options"]').click();
   await expect(builder.getByLabel('Leg 1 strike',{exact:true})).toHaveValue('103');
-  await expect(cell).toHaveText('No recent quote');
+  await expect(cell).toContainText('Entry estimated from Last');
   recovered=true;
+  hasLast=false;
   await page.clock.fastForward(21_000);
   await expect(cell).toContainText('$5.00 / $6.00');
   await expect(builder.getByLabel('Leg 1 entry')).toHaveValue('5.5');

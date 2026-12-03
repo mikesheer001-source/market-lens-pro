@@ -29,3 +29,14 @@ export function recentOptionSnapshot(quote,now=Date.now()){
     ...(oldBook?{bid:null,ask:null,time:null,iv:null,greeks:null}:{}),
     ...(oldTrade?{last:null,tradeTime:null}:{})};
 }
+
+// A recent last trade can seed a hypothetical entry when Mid is unavailable.
+// The selected closing mark remains independent of the entry estimate.
+export function automaticOptionEntry(quote,method,side){
+  const price=optionQuotePrice(quote,method,side);
+  if(price)return {...price,method};
+  const last=method==='mid'&&optionQuotePrice(quote,'last',side);
+  return last?{...last,method:'last'}:null;
+}
+
+export const AWAITING_OPTION_ENTRY='Waiting for a recent options quote. The entry premium fills automatically.';

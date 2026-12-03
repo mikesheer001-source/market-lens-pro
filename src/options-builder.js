@@ -3,7 +3,7 @@ import {MAX_LEGS, PRESETS, boxRate, expirationTime, expiryPnl, expiryStats, init
   netGreeks, scenarioPnl, optionsScenarioDate} from './options-payoff.js';
 import {nearestStrike, strikeDomain, strikeTargets, groupStrikeTargets, strikeRulerTicks, strikeRangeRequest, coversStrikeRange} from './options-strike-ruler.js';
 import {verticalSpreadMetrics} from './options-vertical.js';
-import {OPTION_QUOTE_METHODS,optionQuotePrice,recentOptionSnapshot} from './options-quote-pricing.js';
+import {OPTION_QUOTE_METHODS,optionQuotePrice,recentOptionSnapshot,automaticOptionEntry,AWAITING_OPTION_ENTRY} from './options-quote-pricing.js';
 import {OPTIONS_DEVICE_KEY, OPTIONS_QUOTE_MAX_AGE_MS, getOptionsDevice, optionsApiUrl, requestOptions} from './options-api.js';
 
 const DAY = 86_400_000;
@@ -63,8 +63,10 @@ function freshQuote(quote) {
 }
 function quoteCells(leg) {
   const q=freshQuote(leg.quote),last=optionQuotePrice(leg.quote,'last',leg.side);
-  if(q||last)return (q?esc(dollars(q.bid)+' / '+dollars(q.ask))+'<small>'+esc(quoteAge(q))+'</small>':'')+
-    (last?'<small>'+esc('Last '+dollars(last.price)+' · '+usTime(last.time))+'</small>':'');
+  const fallback=leg.entryMethod==='last'&&leg.awaitingEntry;
+  if(q||last||fallback)return (q?esc(dollars(q.bid)+' / '+dollars(q.ask))+'<small>'+esc(quoteAge(q))+'</small>':'')+
+    (last?'<small>'+esc('Last '+dollars(last.price)+' · '+usTime(last.time))+'</small>':'')+
+    (fallback?'<small>Entry estimated from Last</small>':'');
   return leg.symbol||leg.resolveQuote?quoteUnavailable:'—';
 }
 function graph({width, price, high, low, points, expiry, pointAt, focus, marker, roots}) {
@@ -139,8 +141,9 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
   // Share the position and scenario inputs with the chart's payoff curve.
   const chartPositions=()=>({symbol:state.symbol,feed,quoteMethod:state.quoteMethod,fee:numeric(state.fee),
     packagePremium:numeric(state.package),scenario:scenarioInputs(),legs:state.legs.map(({strike,side,type,expiry,quantity,entry,
-      multiplier,root,symbol,quote})=>({strike:numeric(strike),side,type,expiry,
+      multiplier,root,symbol,quote,awaitingEntry,manualEntry,entryMethod})=>({strike:numeric(strike),side,type,expiry,
       quantity:numeric(quantity),entry:numeric(entry),multiplier:numeric(multiplier),root,symbol,
+      awaitingEntry:Boolean(awaitingEntry&&!manualEntry),entryMethod:entryMethod??null,
       quote:quote?{bid:numeric(quote.bid),ask:numeric(quote.ask),time:quote.time??null,
         last:numeric(quote.last),tradeTime:quote.tradeTime??null,iv:numeric(quote.iv)}:null}))});
   let lastChartPositions='';
@@ -366,8 +369,11 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
     return price==null?'':Number(price.toFixed(4));
   }
   function setAutomaticEntry(leg,i){
-    leg.entry=automaticPrice(leg);
-    leg.awaitingEntry=leg.entry==='';
+    const price=automaticOptionEntry(leg.quote,state.quoteMethod,leg.side);
+    leg.entry=price?Number(price.price.toFixed(4)):'';
+    leg.entryMethod=price?.method??null;
+    leg.awaitingEntry=leg.entryMethod!==state.quoteMethod;
+    if(i==null)return;
     const input=$('legs').querySelector('[data-field="entry"][data-leg="'+i+'"]');
     if(input)input.value=leg.entry;
   }
@@ -375,7 +381,8 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
     state.legs.forEach((leg,i)=>{
       if(!quotes.has(leg.symbol))return;
       leg.quote=quotes.get(leg.symbol);
-      if(leg.awaitingEntry&&!leg.manualEntry&&quotePrice(leg.quote,leg.side))setAutomaticEntry(leg,i);
+      if(leg.awaitingEntry&&!leg.manualEntry&&
+        (leg.entry===''||quotePrice(leg.quote,leg.side)))setAutomaticEntry(leg,i);
     });
   }
   function replaceQuotes(quotes) {
@@ -390,8 +397,11 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
       cell.innerHTML=quoteCells(state.legs[cell.dataset.quoteRow]);
     });
     const missing=state.legs.some(leg=>(leg.symbol||leg.resolveQuote)&&!quotePrice(leg.quote,leg.side));
+    const fallback=state.legs.some(leg=>leg.awaitingEntry&&leg.entryMethod==='last');
     const status=$('quote-status');
-    status.textContent=quoteError || (missing ? 'Recent indicative quotes unavailable for one or more legs.' : '');
+    const detail=fallback?'Entry estimated from Last while Mid quotes are unavailable.':
+      missing?'Recent indicative quotes unavailable for one or more legs.':'';
+    status.textContent=fallback?[quoteError,detail].filter(Boolean).join(' '):quoteError||detail;
     status.hidden=!status.textContent;
     renderChain();
     refreshMarks();
@@ -793,14 +803,13 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
       if(state.legs[index]!==leg)return status.textContent='This leg changed. Reopen the editor to continue.';
       const replacement=marketLeg(row,draft.side,draft.quantity);
       const explicitEntry=draft.entry!==String(leg.entry??'');
-      state.legs[index]={...replacement,entry:explicitEntry?draft.entry:replacement.entry,manualEntry:explicitEntry,
+      state.legs[index]={...replacement,entry:explicitEntry?draft.entry:replacement.entry,manualEntry:explicitEntry,entryMethod:explicitEntry?null:replacement.entryMethod,
         awaitingEntry:replacement.awaitingEntry&&!explicitEntry};
     }else{
       if(changedContract)draft.quote=null;
-      if(draft.entry!==String(leg.entry??'')){draft.awaitingEntry=false;draft.manualEntry=true;}
+      if(draft.entry!==String(leg.entry??'')){draft.awaitingEntry=false;draft.manualEntry=true;draft.entryMethod=null;}
       else if(draft.side!==leg.side&&state.quoteMethod==='market'&&draft.symbol&&!draft.manualEntry){
-        draft.entry=automaticPrice(draft);
-        draft.awaitingEntry=draft.entry==='';
+        setAutomaticEntry(draft);
       }
       state.legs[index]=draft;
     }
@@ -1132,7 +1141,8 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
     if(entries.some(value=>value==null||value<0||value>1e6))
       return setMessage('Enter a valid premium for each vertical leg.');
     const legs=rows.map((row,i)=>({...marketLeg(row,state.vertical['side'+(i+1)],quantity),
-      quantity,entry:entries[i],expiry:state.expiry,manualEntry:state.vertical['manualEntry'+(i+1)]}));
+      quantity,entry:entries[i],expiry:state.expiry,manualEntry:state.vertical['manualEntry'+(i+1)],
+      awaitingEntry:false,entryMethod:state.vertical['manualEntry'+(i+1)]?null:state.quoteMethod}));
     const metrics=verticalSpreadMetrics(legs,numeric(state.fee),Date.now(),OPTIONS_QUOTE_MAX_AGE_MS,state.quoteMethod);
     if(!metrics.valid)return setMessage(metrics.reason);
     groupAnchor=null;state.legs=legs;state.package='';$('package').value='';
@@ -1166,9 +1176,9 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
       root:index(state.symbol)? state.symbol : '',multiplier:100};
   }
   function marketLeg(row,side,quantity=1) {
-    const quote=recentOptionSnapshot(row.quote);
-    const entry=automaticPrice({quote,side});
-    return {...row,side,quantity,quote,entry,awaitingEntry:entry===''};
+    const leg={...row,side,quantity,quote:recentOptionSnapshot(row.quote)};
+    setAutomaticEntry(leg);
+    return leg;
   }
   function renderLegs() {
     const val = (leg,key) => esc(leg[key]);
@@ -1329,7 +1339,7 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
       }
       return manualLeg({side,type,strike:Number(Math.max(.01,spot+offset*step).toFixed(2)),expiry:later?second:first,quantity});
     });
-    setMessage(middle ? 'Preset applied using listed strikes. Entry premiums are editable.' :
+    setMessage(middle ? 'Preset applied using listed strikes. Entry premiums fill automatically.' :
       'Manual preset applied. Enter the leg premiums or a net package price.');
     state.package = $('package').value = '';
     updatePositions();
@@ -1380,8 +1390,11 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
     const entryPackage = (drag?.preview?.symbol && drag.preview !== drag.leg)||(drag?.target?.delta&&state.legs.some(leg=>leg.symbol)) ? '' : state.package;
     const pkg = numeric(entryPackage);
     if (entryPackage !== '' && (pkg == null || Math.abs(pkg)>1e9)) return showEmpty('Enter a valid signed package price.');
-    if (pkg == null && legs.some(leg => leg.entry == null || leg.entry < 0 || leg.entry > 1e6))
-      return showEmpty('Enter the premium for each leg or a signed package price.');
+    if(pkg==null){
+      const invalid=legs.filter(leg=>leg.entry==null||leg.entry<0||leg.entry>1e6);
+      if(invalid.length)return showEmpty(invalid.every(leg=>leg.awaitingEntry&&!leg.manualEntry)?
+        AWAITING_OPTION_ENTRY:'Enter the premium for each manual leg or a signed package price.');
+    }
     const debit = pkg == null ? initialDebit(legs,fee) : pkg + legs.reduce((sum,leg) => sum+fee*leg.quantity,0);
     const now = Date.now();
     const {expiry,single,start,at,validModel,model} = optionsScenarioDate(legs,scenarioInputs(),now);
@@ -1490,7 +1503,6 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
       const side = button.dataset.quickSide === 'sell' ? 'sell' : 'buy';
       addLeg(row ? marketLeg(row,side) : {...manualLeg({side,type:quickType,expiry}),
         resolveQuote:Boolean(ownerToken&&spot>0),awaitingEntry:true});
-      if (!row) $('positions').open = true;
     }
     if(ob==='ruler-reset'){resetRuler();renderRuler();return;}
     if(ob==='favorite-toggle'){toggleFavorite();return;}
@@ -1590,6 +1602,7 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
         leg.entry='';
         leg.awaitingEntry=true;
         leg.manualEntry=false;
+        leg.entryMethod=null;
         $('legs').querySelector('[data-field="entry"][data-leg="'+row+'"]').value='';
         clearPackage();
       }
@@ -1601,7 +1614,7 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
         $('legs').querySelector('[data-quote-row="'+row+'"]').textContent=ownerToken?'Looking up latest quote…':'—';
         queueQuotes();
       }
-      if(field==='entry'){leg.awaitingEntry=false;leg.manualEntry=true;}
+      if(field==='entry'){leg.awaitingEntry=false;leg.manualEntry=true;leg.entryMethod=null;}
       if(field==='side'&&state.quoteMethod==='market'&&leg.symbol&&!leg.manualEntry)setAutomaticEntry(leg,Number(row));
       renderRuler();
       refreshMarks();
