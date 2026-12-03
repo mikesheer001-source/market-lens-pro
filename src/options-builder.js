@@ -1321,7 +1321,7 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
       '<div class="options-quick-add" role="group" aria-label="Add option legs">'+
       '<button type="button" class="btn small" data-quick-type="call" data-quick-side="buy">Buy Call</button>'+
       '<button type="button" class="btn small" data-quick-type="call" data-quick-side="sell"><span>Sell</span> Call</button>'+
-      '<button type="button" class="btn small" data-quick-type="put" data-quick-side="buy">Buy Put</button>'+
+      '<button type="button" class="btn small" data-quick-type="put" data-quick-side="buy"><span>Buy</span> Put</button>'+
       '<button type="button" class="btn small" data-quick-type="put" data-quick-side="sell"><span>Sell</span> Put</button></div>'+
       '<div class="options-strike-workspace"><div data-ob="ruler" class="options-ruler" role="group" aria-label="Strike ruler"></div>'+
       '<div class="options-dock-date" data-ob="dock-date"></div><div data-ob="dock-expirations"></div></div></div>'+

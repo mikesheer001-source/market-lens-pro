@@ -150,6 +150,7 @@ test('quick controls group calls and puts and the legs retain their buy and sell
   expect(sellCall.background).toBe(call.background);
   expect(put.background).not.toBe(call.background);
   expect(sellCall.action).toBe(put.accent);
+  expect(put.action).toBe(call.accent);
   await buy.click();
   await sell.click();
   const buyMarker = builder.locator('[data-strike-leg="0"]');

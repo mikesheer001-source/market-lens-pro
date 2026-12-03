@@ -739,6 +739,7 @@ tr[data-vol-symbol] td:nth-child(3){min-width:138px}
 .options-quick-add [data-quick-type=call] { --leg-color:var(--green); }
 .options-quick-add [data-quick-type=put] { --leg-color:var(--red); }
 .options-quick-add .btn.small { min-width:0; min-height:44px; padding:7px 5px; border-radius:8px; font-size:12px; color:var(--leg-color); border-color:color-mix(in srgb,var(--leg-color) 42%,var(--border)); background:color-mix(in srgb,var(--leg-color) 9%,var(--bg)); }
+.options-quick-add [data-quick-side=buy] span { color:var(--green); }
 .options-quick-add [data-quick-side=sell] span { color:var(--red); }
 .options-quick-add .btn.small:hover { border-color:var(--leg-color); background:color-mix(in srgb,var(--leg-color) 18%,var(--bg)); transform:none; }
 .options-quick-add .btn.small:focus-visible { outline:2px solid var(--leg-color); outline-offset:2px; }
