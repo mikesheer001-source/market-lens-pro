@@ -941,3 +941,8 @@ tr[data-vol-symbol] td:nth-child(3){min-width:138px}
 #chart-options-dock .options-month button[data-active-expiry][aria-pressed=true] {
   background:color-mix(in srgb,var(--expiry-color) 24%,var(--bg));
 }
+
+.options-quote-method { display:flex; align-items:baseline; gap:7px 12px; flex-wrap:wrap; margin:9px 0; }
+.options-quote-method label { display:flex; align-items:center; gap:6px; font-weight:650; font-size:12px; }
+.options-quote-method select { min-width:78px; }
+.options-quote-method small { flex:1 1 145px; font-size:11px; color:var(--muted); }

@@ -107,7 +107,7 @@ test('anchors the sideways payoff to the scenario date and keeps the dot at the 
     return anchor>0&&anchor<1&&colors['#49d79d']>=anchor&&colors['#f08b82']>=anchor&&dot?.x>=anchor;
   })).toBe(true);
   await expect(page.locator('#options-pnl-readout')).toContainText('Expiry +$400.00 at $110.00');
-  await expect(page.locator('#options-pnl-readout')).toContainText('Indicative P&L −$100.00 as of');
+  await expect(page.locator('#options-pnl-readout')).toContainText('Indicative Mid P&L $0.00 as of');
 
   await optionRow(page).getByRole('button',{name:'Open builder'}).click();
   const workspaceBuilder=optionsPanel(page).locator('#options-builder');

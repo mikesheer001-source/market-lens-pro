@@ -606,3 +606,43 @@ test('zoom spaces fixed price ticks and loads farther strikes for the dock grabb
   await page.mouse.up();
   for(const i of [1,2])await expect(dock.getByLabel('Leg '+i+' strike',{exact:true})).toHaveValue('80');
 });
+
+test('Mid, Last and Market use the selected quotes while preserving a manually entered premium',async({page})=>{
+  const expiry=new Date(Date.now()+21*86_400_000).toISOString().slice(0,10);
+  const time=new Date().toISOString(),tradeTime=new Date(Date.now()-25*60_000).toISOString();
+  const rows=['call','put'].map(type=>({symbol:'SPY'+expiry+type,root:'SPY',type,expiry,strike:100,multiplier:100,
+    quote:{bid:2,ask:4,time,last:2.8,tradeTime}}));
+  await page.route('**/api/options/**',route=>{
+    const url=new URL(route.request().url());
+    if(url.pathname.endsWith('/device'))return route.fulfill({status:204});
+    if(url.pathname.endsWith('/expirations'))return route.fulfill({json:{feed:'indicative',expirations:[expiry],
+      underlying:{value:100,time,feed:'IEX'}}});
+    if(url.pathname.endsWith('/chain'))return route.fulfill({json:{feed:'indicative',contracts:rows}});
+    return route.fulfill({json:{feed:'indicative',quotes:Object.fromEntries(rows.map(row=>[row.symbol,row.quote]))}});
+  });
+  await page.goto('./#options-setup='+'b'.repeat(64));
+  await expect(page.locator('#options-builder [data-ob=status]')).toContainText('2 contracts');
+  await page.locator('.sidebar [data-tab="charts"]').click();
+  await page.locator('[data-action="chart-options-toggle"]').click();
+  const dock=page.locator('#chart-options-dock');
+  const pricing=dock.getByRole('combobox',{name:'Quote pricing'});
+  const entry=i=>dock.getByLabel('Leg '+i+' entry',{exact:true});
+  await expect(pricing).toHaveValue('mid');
+  await dock.getByRole('button',{name:'Buy Call',exact:true}).click();
+  await dock.getByRole('button',{name:'Sell Put',exact:true}).click();
+  await expect(entry(1)).toHaveValue('3');
+  await expect(entry(2)).toHaveValue('3');
+  await expect(page.locator('#options-pnl-readout')).toContainText('Indicative Mid P&L $0.00');
+  await pricing.selectOption('last');
+  await expect(entry(1)).toHaveValue('2.8');
+  await expect(entry(2)).toHaveValue('2.8');
+  await expect(page.locator('#options-pnl-readout')).toContainText('Indicative Last P&L $0.00');
+  await entry(1).fill('3.5');
+  await pricing.selectOption('market');
+  await expect(entry(1)).toHaveValue('3.5');
+  await expect(entry(2)).toHaveValue('2');
+  await expect(page.locator('#options-pnl-readout')).toContainText('Indicative Market P&L −$350.00');
+  await dock.getByRole('button',{name:'Replace entries with Market'}).click();
+  await expect(entry(1)).toHaveValue('4');
+  await expect(entry(2)).toHaveValue('2');
+});

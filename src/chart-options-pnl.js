@@ -1,3 +1,4 @@
+import {OPTION_QUOTE_METHODS,optionQuotePrice} from './options-quote-pricing.js';
 import {OPTIONS_QUOTE_MAX_AGE_MS} from './options-api.js';
 import {expirationTime,expiryPnl,expiryStats,initialDebit,optionsScenarioDate,scenarioPnl} from './options-payoff.js';
 
@@ -66,28 +67,29 @@ export function chartOptionsPnl(snapshot,symbol,bars,now=Date.now(),maxQuoteAgeM
   const inputs=positionInputs(snapshot,symbol);
   if(!inputs.legs)return inputs;
   const {legs}=inputs;
-  const quoteTimes=[];
+  const method=Object.hasOwn(OPTION_QUOTE_METHODS,snapshot.quoteMethod)?snapshot.quoteMethod:'market';
+  const marks=[];
   for(const leg of legs){
-    const quote=leg.quote,bid=numeric(quote?.bid),ask=numeric(quote?.ask);
-    const quoteTime=typeof quote?.time==='number'?quote.time:Date.parse(quote?.time);
-    if(!leg.symbol||!Number.isFinite(bid)||!Number.isFinite(ask)||bid<0||ask<=0||ask<bid||
-      !Number.isFinite(quoteTime))
-      return unavailable('missing-live-quotes','Recent bid/ask quotes are required for every option leg.');
-    if(quoteTime>now+60_000||now-quoteTime>maxQuoteAgeMs)
-      return unavailable('stale-live-quotes','An option quote is older than one hour. Quotes refresh automatically.');
-    quoteTimes.push(quoteTime);
+    const settings={closing:true,now,maxAgeMs:maxQuoteAgeMs};
+    const mark=leg.symbol&&optionQuotePrice(leg.quote,method,leg.side,settings);
+    if(!mark){
+      if(leg.symbol&&optionQuotePrice(leg.quote,method,leg.side,{...settings,maxAgeMs:Infinity}))
+        return unavailable('stale-live-quotes','An option '+(method==='last'?'trade print':'quote')+
+          ' is older than one hour. Quotes refresh automatically.');
+      return unavailable('missing-live-quotes',method==='last'?'Recent last trades are required for every option leg.':
+        'Recent bid/ask quotes are required for every option leg.');
+    }
+    marks.push(mark);
   }
   const debit=positionDebit(inputs);
   if(typeof debit!=='number')return debit;
 
-  // Conservative executable close marks: sell long legs at bid and buy back short legs at ask.
-  const liquidation=legs.reduce((sum,leg)=>sum+
-    units(leg)*(leg.side==='buy'?leg.quote.bid:leg.quote.ask),0);
+  const liquidation=legs.reduce((sum,leg,i)=>sum+units(leg)*marks[i].price,0);
   const markPnl=liquidation-debit;
-  const quoteTime=Math.min(...quoteTimes);
+  const quoteTime=Math.min(...marks.map(mark=>mark.time));
   const expirations=legs.map(leg=>leg.expiresAt);
   const expiry=Math.min(...expirations);
-  const mark={markPnl,quoteTime,feed:snapshot.feed||'unknown',debit,legs:legs.length};
+  const mark={markPnl,quoteTime,feed:snapshot.feed||'unknown',method,debit,legs:legs.length};
 
   if(!expirations.every(value=>value===expiry))
     return unavailable('mixed-expirations',

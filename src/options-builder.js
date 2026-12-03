@@ -1,11 +1,18 @@
 import {favoriteTrade,favoriteExpirations,matchFavoriteLegs} from './options-favorites.js';
 import {MAX_LEGS, PRESETS, boxRate, expirationTime, expiryPnl, expiryStats, initialDebit,
-  netGreeks, quoteEstimates, scenarioPnl, optionsScenarioDate} from './options-payoff.js';
+  netGreeks, scenarioPnl, optionsScenarioDate} from './options-payoff.js';
 import {nearestStrike, strikeDomain, strikeTargets, groupStrikeTargets, strikeRulerTicks, strikeRangeRequest, coversStrikeRange} from './options-strike-ruler.js';
 import {verticalSpreadMetrics} from './options-vertical.js';
+import {OPTION_QUOTE_METHODS,optionQuotePrice,recentOptionSnapshot} from './options-quote-pricing.js';
 import {OPTIONS_DEVICE_KEY, OPTIONS_QUOTE_MAX_AGE_MS, getOptionsDevice, optionsApiUrl, requestOptions} from './options-api.js';
 
 const DAY = 86_400_000;
+const QUOTE_METHOD_KEY='market-lens-option-quote-method-v1';
+const quoteMethodDetails={
+  mid:'Bid/ask midpoint on each leg.',
+  last:'Most recent trade per leg. Legs can trade at different times.',
+  market:'Entry uses ask for buys and bid for sells. The closing mark reverses those sides.'
+};
 const FAVORITES_KEY = 'market-lens-options-favorites-v1';
 const EXPIRY_COLORS=['#72d5c5','#f3ba76','#b6a5f4','#f19bb8','#8abbf8','#c4d888','#eea48d','#aad2f0'];
 const PENDING_KEY = 'market-lens-options-device-pending-v1';
@@ -47,22 +54,18 @@ function expiryLabel(leg) {
   return leg.root === 'SPX' ? 'SPX AM' : leg.root+' PM';
 }
 function quoteAge(quote) {
-  const time = Date.parse(quote?.time);
+  const time = typeof quote?.time==='number'?quote.time:Date.parse(quote?.time);
   if (!Number.isFinite(time)) return 'No quote';
   return usTime(time);
 }
-function freshQuote(quote,now=Date.now()) {
-  const bid=numeric(quote?.bid),ask=numeric(quote?.ask),time=Date.parse(quote?.time);
-  return bid!=null&&bid>=0&&ask!=null&&ask>0&&ask>=bid&&Number.isFinite(time)&&
-    time<=now+60_000&&now-time<=OPTIONS_QUOTE_MAX_AGE_MS ? quote : null;
-}
-function midpoint(quote) {
-  return quote ? Number(((Number(quote.bid)+Number(quote.ask))/2).toFixed(4)) : '';
+function freshQuote(quote) {
+  return optionQuotePrice(quote,'mid','buy')?quote:null;
 }
 function quoteCells(leg) {
-  const q = freshQuote(leg.quote);
-  return q ? esc(dollars(q.bid)+' / '+dollars(q.ask))+'<small>'+esc(quoteAge(q))+'</small>' :
-    leg.symbol || leg.resolveQuote ? quoteUnavailable : '—';
+  const q=freshQuote(leg.quote),last=optionQuotePrice(leg.quote,'last',leg.side);
+  if(q||last)return (q?esc(dollars(q.bid)+' / '+dollars(q.ask))+'<small>'+esc(quoteAge(q))+'</small>':'')+
+    (last?'<small>'+esc('Last '+dollars(last.price)+' · '+usTime(last.time))+'</small>':'');
+  return leg.symbol||leg.resolveQuote?quoteUnavailable:'—';
 }
 function graph({width, price, high, low, points, expiry, pointAt, focus, marker, roots}) {
   const w = width, h = width < 480 ? 275 : 345, l = width < 480 ? 58 : 72, r = 20, t = 24, b = 42;
@@ -115,7 +118,13 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
     const stored=JSON.parse(localStorage.getItem(FAVORITES_KEY));
     if(Array.isArray(stored))favorites=stored.filter(item=>item?.id&&item.name&&Array.isArray(item.template)&&item.template.length);
   }catch{}
+  let quoteMethod='mid';
+  try{
+    const stored=localStorage.getItem(QUOTE_METHOD_KEY);
+    if(Object.hasOwn(OPTION_QUOTE_METHODS,stored))quoteMethod=stored;
+  }catch{}
   const state = {
+    quoteMethod,
     symbol:'SPY', price:'', width:'0.15', expiry:'', legs:[], fee:'0', package:'', preset:'',
     iv:'25', shift:'0', rate:'4', dividend:'0', focus:50, time:100, chartRange:18, view:'graph',
     vertical:{type:'call',structure:'debit',side1:'buy',side2:'sell',strike1:'',strike2:'',
@@ -128,11 +137,12 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
   const scenarioInputs=()=>({time:state.time,iv:numeric(state.iv),shift:numeric(state.shift),
     rate:numeric(state.rate),dividend:numeric(state.dividend)});
   // Share the position and scenario inputs with the chart's payoff curve.
-  const chartPositions=()=>({symbol:state.symbol,feed,fee:numeric(state.fee),
+  const chartPositions=()=>({symbol:state.symbol,feed,quoteMethod:state.quoteMethod,fee:numeric(state.fee),
     packagePremium:numeric(state.package),scenario:scenarioInputs(),legs:state.legs.map(({strike,side,type,expiry,quantity,entry,
       multiplier,root,symbol,quote})=>({strike:numeric(strike),side,type,expiry,
       quantity:numeric(quantity),entry:numeric(entry),multiplier:numeric(multiplier),root,symbol,
-      quote:freshQuote(quote)?{bid:numeric(quote.bid),ask:numeric(quote.ask),time:quote.time??null,iv:numeric(quote.iv)}:null}))});
+      quote:quote?{bid:numeric(quote.bid),ask:numeric(quote.ask),time:quote.time??null,
+        last:numeric(quote.last),tradeTime:quote.tradeTime??null,iv:numeric(quote.iv)}:null}))});
   let lastChartPositions='';
   function publishChartPositions(){
     const snapshot=chartPositions(),key=JSON.stringify(snapshot);
@@ -325,10 +335,10 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
       if (current !== generation) return;
       chain = cacheChain(state.expiry,data);
       const rolled = rollLegs(data);
-      setMessage(chain.some(row=>freshQuote(row.quote)) ? feedName+' · '+chain.length+' contracts' :
+      setMessage(chain.some(row=>recentOptionSnapshot(row.quote)) ? feedName+' · '+chain.length+' contracts' :
         'No indicative quotes within one hour in this strike range.');
       if (rolled) setMessage(message+' · '+rolled);
-      setLegQuotes(new Map(chain.map(row=>[row.symbol,freshQuote(row.quote)])));
+      setLegQuotes(new Map(chain.map(row=>[row.symbol,recentOptionSnapshot(row.quote)])));
       renderQuoteViews();
       renderRuler();
     } catch (error) {
@@ -348,20 +358,26 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
       if(current===generation)queueQuotes();
     }
   }
+  function quotePrice(quote,side,method=state.quoteMethod){
+    return optionQuotePrice(quote,method,side);
+  }
+  function automaticPrice(leg,method=state.quoteMethod){
+    const price=quotePrice(leg.quote,leg.side,method)?.price;
+    return price==null?'':Number(price.toFixed(4));
+  }
+  function setAutomaticEntry(leg,i){
+    leg.entry=automaticPrice(leg);
+    leg.awaitingEntry=leg.entry==='';
+    const input=$('legs').querySelector('[data-field="entry"][data-leg="'+i+'"]');
+    if(input)input.value=leg.entry;
+  }
   function setLegQuotes(quotes) {
-    const table=$('legs');
     state.legs.forEach((leg,i)=>{
       if(!quotes.has(leg.symbol))return;
-      const quote=leg.quote=quotes.get(leg.symbol);
-      if(quote&&leg.awaitingEntry){
-        leg.entry=midpoint(quote);
-        leg.awaitingEntry=false;
-        const entry=table.querySelector('[data-field="entry"][data-leg="'+i+'"]');
-        if(entry)entry.value=leg.entry;
-      }
+      leg.quote=quotes.get(leg.symbol);
+      if(leg.awaitingEntry&&!leg.manualEntry&&quotePrice(leg.quote,leg.side))setAutomaticEntry(leg,i);
     });
   }
-
   function replaceQuotes(quotes) {
     setLegQuotes(quotes);
     const updated = rows => rows.map(row=>quotes.has(row.symbol)?{...row,quote:quotes.get(row.symbol)}:row);
@@ -373,7 +389,7 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
     $('legs').querySelectorAll('[data-quote-row]').forEach(cell=>{
       cell.innerHTML=quoteCells(state.legs[cell.dataset.quoteRow]);
     });
-    const missing=state.legs.some(leg=>(leg.symbol||leg.resolveQuote)&&!freshQuote(leg.quote));
+    const missing=state.legs.some(leg=>(leg.symbol||leg.resolveQuote)&&!quotePrice(leg.quote,leg.side));
     const status=$('quote-status');
     status.textContent=quoteError || (missing ? 'Recent indicative quotes unavailable for one or more legs.' : '');
     status.hidden=!status.textContent;
@@ -390,7 +406,9 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
     if(!active())return;
     const expired=new Map();
     for(const row of [...chain,...state.legs]){
-      if(row.symbol&&row.quote&&!freshQuote(row.quote))expired.set(row.symbol,null);
+      if(!row.symbol||!row.quote)continue;
+      const recent=recentOptionSnapshot(row.quote);
+      if(recent!==row.quote)expired.set(row.symbol,recent);
     }
     if(!expired.size)return;
     replaceQuotes(expired);
@@ -429,8 +447,8 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
       const results=await Promise.all(batches.map(batch=>request('snapshots',{symbols:batch.join(',')},signal)));
       if(controller.signal.aborted||!active())return;
       const quotes=Object.assign({},...results.map(data=>data.quotes));
-      replaceQuotes(new Map(symbols.map(symbol=>[symbol,freshQuote(quotes[symbol])])));
-      const unavailable=symbols.some(symbol=>!freshQuote(quotes[symbol])) ||
+      replaceQuotes(new Map(symbols.map(symbol=>[symbol,recentOptionSnapshot(quotes[symbol])])));
+      const unavailable=symbols.some(symbol=>!recentOptionSnapshot(quotes[symbol])) ||
         state.legs.some(leg=>leg.resolveQuote);
       quoteError=unavailable?'Recent indicative quotes unavailable for one or more selected contracts.':'';
       if(force&&!unavailable)setMessage(feedName+' · selected quotes refreshed');
@@ -666,6 +684,7 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
     const leg = state.legs[i];
     if (!leg) return;
     leg.side = leg.side==='buy' ? 'sell' : 'buy';
+    if(state.quoteMethod==='market'&&leg.symbol&&!leg.manualEntry)setAutomaticEntry(leg,i);
     setMessage('Leg '+(i+1)+' is now '+(leg.side==='buy'?'buy':'sell')+'.');
     updatePositions();
   }
@@ -774,11 +793,15 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
       if(state.legs[index]!==leg)return status.textContent='This leg changed. Reopen the editor to continue.';
       const replacement=marketLeg(row,draft.side,draft.quantity);
       const explicitEntry=draft.entry!==String(leg.entry??'');
-      state.legs[index]={...replacement,entry:explicitEntry?draft.entry:replacement.entry,
+      state.legs[index]={...replacement,entry:explicitEntry?draft.entry:replacement.entry,manualEntry:explicitEntry,
         awaitingEntry:replacement.awaitingEntry&&!explicitEntry};
     }else{
       if(changedContract)draft.quote=null;
-      if(draft.entry!==String(leg.entry??''))draft.awaitingEntry=false;
+      if(draft.entry!==String(leg.entry??'')){draft.awaitingEntry=false;draft.manualEntry=true;}
+      else if(draft.side!==leg.side&&state.quoteMethod==='market'&&draft.symbol&&!draft.manualEntry){
+        draft.entry=automaticPrice(draft);
+        draft.awaitingEntry=draft.entry==='';
+      }
       state.legs[index]=draft;
     }
     clearPackage();
@@ -1015,8 +1038,8 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
     state.vertical.strike2=String(state.vertical.type==='call'?high:low);
     state.vertical.entry1='';state.vertical.entry2='';
   }
-  function verticalMid(row) {
-    return String(midpoint(freshQuote(row?.quote)));
+  function verticalEntry(row,side){
+    return String(automaticPrice({quote:row?.quote,side}));
   }
   function verticalOptions(rows,selected,exclude) {
     const choices=rows.filter(row=>Number(row.strike)!==Number(exclude));
@@ -1027,16 +1050,16 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
         Number(row.strike)===Number(selected));
     }).join(''):option('','No other listed strike');
   }
-  function verticalQuoteLabel(row) {
-    const quote=freshQuote(row?.quote);
-    return quote?'Indicative bid / ask: '+dollars(quote.bid)+' / '+dollars(quote.ask)+' · '+quoteAge(quote):quoteUnavailable;
+  function verticalQuoteLabel(row,side) {
+    const quote=quotePrice(row?.quote,side);
+    return quote?OPTION_QUOTE_METHODS[state.quoteMethod]+' '+dollars(quote.price)+' · '+usTime(quote.time):quoteUnavailable;
   }
   function renderVerticalSummary() {
     const summary=$('vertical-summary'),status=$('vertical-status');
     if(!summary||!status)return;
     const rows=[verticalRow(state.vertical.strike1),verticalRow(state.vertical.strike2)];
     const quantity=numeric(state.vertical.quantity),entries=[numeric(state.vertical.entry1),numeric(state.vertical.entry2)];
-    if(!rows.every(row=>freshQuote(row?.quote))){
+    if(!rows.every((row,i)=>quotePrice(row?.quote,state.vertical['side'+(i+1)]))){
       summary.innerHTML='';
       status.textContent='Load recent option quotes for at least two strikes at the selected expiration.';
       return;
@@ -1045,8 +1068,8 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
       summary.innerHTML='';status.textContent='Enter a whole-number quantity from 1 to 10,000.';return;
     }
     const legs=rows.map((row,i)=>({...marketLeg(row,state.vertical['side'+(i+1)],quantity),
-      quantity,entry:entries[i],expiry:state.expiry}));
-    const metrics=verticalSpreadMetrics(legs,numeric(state.fee));
+      quantity,entry:entries[i],expiry:state.expiry,manualEntry:state.vertical['manualEntry'+(i+1)]}));
+    const metrics=verticalSpreadMetrics(legs,numeric(state.fee),Date.now(),OPTIONS_QUOTE_MAX_AGE_MS,state.quoteMethod);
     if(!metrics.valid){summary.innerHTML='';status.textContent=metrics.reason;return;}
     const entry=metrics.netEntry>1e-8?dollars(metrics.netEntry)+' debit':
       metrics.netEntry< -1e-8?dollars(-metrics.netEntry)+' credit':'$0.00 net entry';
@@ -1058,7 +1081,7 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
       '<div><small>'+esc(label)+'</small><strong>'+esc(value)+'</strong></div>').join('');
     const expected=state.vertical.structure,actual=metrics.entryType;
     status.textContent=(actual===expected?'Valid '+expected:'Selected legs produce a '+actual+', not the chosen '+expected)+
-      ' · '+feedName+' quotes · latest leg quote '+usTime(metrics.quoteTime)+
+      ' · '+OPTION_QUOTE_METHODS[state.quoteMethod]+' prices as of '+usTime(metrics.quoteTime)+
       ' · expiration risk includes entry fees.';
   }
   function renderVertical() {
@@ -1079,8 +1102,8 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
       Number(row.strike)===Number(state.vertical.strike2))||
       Number(state.vertical.strike1)===Number(state.vertical.strike2)))verticalDefaults(rows);
     const first=verticalRow(state.vertical.strike1),second=verticalRow(state.vertical.strike2);
-    if(!state.vertical.manualEntry1)state.vertical.entry1=verticalMid(first);
-    if(!state.vertical.manualEntry2)state.vertical.entry2=verticalMid(second);
+    if(!state.vertical.manualEntry1)state.vertical.entry1=verticalEntry(first,state.vertical.side1);
+    if(!state.vertical.manualEntry2)state.vertical.entry2=verticalEntry(second,state.vertical.side2);
     v('type').value=state.vertical.type;
     v('structure').value=state.vertical.structure;
     v('side1').value=state.vertical.side1;
@@ -1092,8 +1115,8 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
     v('entry1').value=state.vertical.entry1;
     v('entry2').value=state.vertical.entry2;
     v('quantity').value=state.vertical.quantity;
-    v('quote1').textContent=verticalQuoteLabel(first);
-    v('quote2').textContent=verticalQuoteLabel(second);
+    v('quote1').textContent=verticalQuoteLabel(first,state.vertical.side1);
+    v('quote2').textContent=verticalQuoteLabel(second,state.vertical.side2);
     renderVerticalSummary();
   }
   function resetVerticalTemplate() {
@@ -1103,14 +1126,14 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
   function applyVerticalSpread() {
     const rows=[verticalRow(state.vertical.strike1),verticalRow(state.vertical.strike2)];
     const quantity=numeric(state.vertical.quantity),entries=[numeric(state.vertical.entry1),numeric(state.vertical.entry2)];
-    if(!rows.every(row=>freshQuote(row?.quote)))return setMessage('Choose two strikes with recent quotes from the selected expiration.');
+    if(!rows.every((row,i)=>quotePrice(row?.quote,state.vertical['side'+(i+1)])))return setMessage('Choose two strikes with recent quotes from the selected expiration.');
     if(!Number.isInteger(quantity)||quantity<1||quantity>10000)
       return setMessage('Enter a whole-number quantity from 1 to 10,000.');
     if(entries.some(value=>value==null||value<0||value>1e6))
       return setMessage('Enter a valid premium for each vertical leg.');
     const legs=rows.map((row,i)=>({...marketLeg(row,state.vertical['side'+(i+1)],quantity),
-      quantity,entry:entries[i],expiry:state.expiry}));
-    const metrics=verticalSpreadMetrics(legs,numeric(state.fee));
+      quantity,entry:entries[i],expiry:state.expiry,manualEntry:state.vertical['manualEntry'+(i+1)]}));
+    const metrics=verticalSpreadMetrics(legs,numeric(state.fee),Date.now(),OPTIONS_QUOTE_MAX_AGE_MS,state.quoteMethod);
     if(!metrics.valid)return setMessage(metrics.reason);
     groupAnchor=null;state.legs=legs;state.package='';$('package').value='';
     updatePositions();$('positions').open=true;
@@ -1121,14 +1144,16 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
     const body = $('chain');
     body.innerHTML = chain.length ? chain.map((row,i) => {
       const q = freshQuote(row.quote);
+      const last=optionQuotePrice(row.quote,'last','buy');
       const wide = q?.ask > 0 && (q.bid === 0 || (q.ask-q.bid)/q.ask >= .25);
       return '<tr><td>'+esc(row.type==='call'?'Call':'Put')+'</td><td>'+dollars(row.strike)+
         '<small>'+esc(expiryLabel(row))+'</small></td><td>'+dollars(q?.bid)+' / '+dollars(q?.ask)+
         (wide?'<small class="options-wide">Wide spread</small>':'')+'</td><td>'+esc(quoteAge(q))+'</td>'+
+        '<td>'+(last?dollars(last.price)+'<small>'+esc(usTime(last.time))+'</small>':'—')+'</td>'+
         '<td>'+pct(q?.iv)+'</td><td>'+num(row.openInterest,0)+(row.openInterestDate?'<small>'+esc(row.openInterestDate)+'</small>':'')+
         '</td><td><button type="button" class="btn small" data-chain="'+i+'" data-side="buy">Buy</button> '+
         '<button type="button" class="btn small" data-chain="'+i+'" data-side="sell">Sell</button></td></tr>';
-    }).join('') : '<tr><td colspan="7" class="muted">No chain loaded.</td></tr>';
+    }).join('') : '<tr><td colspan="8" class="muted">No chain loaded.</td></tr>';
     renderVertical();
   }
   function addLeg(leg) {
@@ -1141,8 +1166,9 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
       root:index(state.symbol)? state.symbol : '',multiplier:100};
   }
   function marketLeg(row,side,quantity=1) {
-    const quote = freshQuote(row.quote);
-    return {...row,side,quantity,quote,entry:midpoint(quote),awaitingEntry:!quote};
+    const quote=recentOptionSnapshot(row.quote);
+    const entry=automaticPrice({quote,side});
+    return {...row,side,quantity,quote,entry,awaitingEntry:entry===''};
   }
   function renderLegs() {
     const val = (leg,key) => esc(leg[key]);
@@ -1259,7 +1285,7 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
     setMessage(!ownerToken?'Starred trade loaded at similar strikes. Enter your premiums.':
       (matched?'Matched '+matched+' of '+legs.length+' legs by nearest delta.':'Matched by relative strike.')+
       (matched&&matched!==legs.length?' Other legs matched by relative strike.':'')+
-      (legs.some(leg=>!freshQuote(leg.quote))?' Some contracts have no recent quote.':''));
+      (legs.some(leg=>!quotePrice(leg.quote,leg.side))?' Some contracts have no recent quote.':''));
   }
 
   async function applyPreset() {
@@ -1317,16 +1343,22 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
     const legs = state.legs.map((position,i) => {
       const leg = drag?.groupPreview?.[i] ?? (drag?.i === i && drag.preview ? drag.preview : position);
       return {...leg,strike:numeric(leg.strike),quantity:numeric(leg.quantity),entry:numeric(leg.entry),
-        quote:freshQuote(leg.quote),expiresAt:expirationTime(leg)};
+        quote:recentOptionSnapshot(leg.quote),expiresAt:expirationTime(leg)};
     });
     const price = numeric(state.price);
-    const estimates = validFee ? quoteEstimates(legs,fee) : null;
-    $('estimates').innerHTML = estimates ?
-      '<span>Quote midpoint <strong>'+premium(estimates.mid)+'</strong></span>'+
-      '<span>Buy at ask / sell at bid <strong>'+premium(estimates.natural)+'</strong></span>'+
-      '<button type="button" class="btn small" data-ob="use-mid">Use midpoint as entry</button>'+
-      '<button type="button" class="btn small" data-ob="use-natural">Use bid/ask as entry</button>' :
-      '<span>Recent bid and ask quotes are required for every leg to show package prices.</span>';
+    const methods=Object.entries(OPTION_QUOTE_METHODS);
+    const estimates=validFee&&legs.length&&legs.every(leg=>Number.isInteger(leg.quantity)&&leg.quantity>0)?
+      Object.fromEntries(methods.map(([method])=>{
+        const priced=legs.map(leg=>({...leg,entry:automaticPrice(leg,method)}));
+        return [method,priced.every(leg=>leg.entry!=='')?initialDebit(priced,fee):null];
+      })):null;
+    const estimateAvailable=estimates&&Object.values(estimates).some(value=>value!=null);
+    $('estimates').innerHTML=(estimateAvailable?methods.map(([method,label])=>
+      '<span>'+label+' entry <strong>'+premium(estimates[method])+'</strong></span>').join(''):'')+
+      (estimates?.[state.quoteMethod]!=null?
+        '<button type="button" class="btn small" data-ob="use-pricing">Replace entries with '+OPTION_QUOTE_METHODS[state.quoteMethod]+'</button>':
+        '<span>'+esc(state.quoteMethod==='last'?'Recent last trades are required for every leg to show the Last entry price.':
+          'Recent bid and ask quotes are required for every leg to show package prices.')+'</span>');
     const showEmpty = text => {
       $('metrics').innerHTML = '';
       $('greeks').textContent = '';
@@ -1365,7 +1397,7 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
     if (box) {
       metrics.push(['Settlement cash flow',dollars(box.payout)],['Days to settlement',num(Math.max(0,box.days),1)],
         [box.payout > 0 ? 'Annualized lending yield' : 'Annualized borrowing cost',pct(box.annualized)]);
-      if (estimates) metrics.push(['Annualized at quote midpoint',pct(boxRate(legs,estimates.mid,now,expiry)?.annualized)]);
+      if (estimates?.mid!=null) metrics.push(['Annualized at quote midpoint',pct(boxRate(legs,estimates.mid,now,expiry)?.annualized)]);
     }
     $('metrics').innerHTML = metrics.map(([label,value]) => '<div><small>'+esc(label)+'</small><strong>'+esc(value)+'</strong></div>').join('');
     if (!validModel && !single) {
@@ -1431,10 +1463,10 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
       return;
     }
     if(button.dataset.verticalAction==='apply')applyVerticalSpread();
-    if(button.dataset.verticalAction==='midpoints'){
+    if(button.dataset.verticalAction==='use-pricing'){
       const first=verticalRow(state.vertical.strike1),second=verticalRow(state.vertical.strike2);
       state.vertical.manualEntry1=state.vertical.manualEntry2=false;
-      state.vertical.entry1=verticalMid(first);state.vertical.entry2=verticalMid(second);
+      state.vertical.entry1=verticalEntry(first,state.vertical.side1);state.vertical.entry2=verticalEntry(second,state.vertical.side2);
       v('entry1').value=state.vertical.entry1;v('entry2').value=state.vertical.entry2;
       renderVerticalSummary();
     }
@@ -1462,13 +1494,13 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
     if (ob==='preset-apply') void applyPreset();
     if (ob==='refresh-chain') void refreshChain({discover:!expirations.length});
     if (ob==='refresh-legs') void poll(true);
-    if (ob==='use-mid' || ob==='use-natural') {
-      if (state.legs.some(leg=>!freshQuote(leg.quote))) return;
-      state.legs.forEach(leg => {
-        const {bid,ask} = leg.quote;
-        leg.entry = ob==='use-mid' ? ((bid+ask)/2).toFixed(4) : String(leg.side==='buy'?ask:bid);
+    if(ob==='use-pricing'){
+      if(state.legs.some(leg=>!quotePrice(leg.quote,leg.side)))return;
+      state.legs.forEach((leg,i)=>{
+        leg.manualEntry=false;
+        setAutomaticEntry(leg,i);
       });
-      state.package = $('package').value = '';
+      clearPackage();
       updatePositions();
     }
     if (ob==='clear') {
@@ -1489,6 +1521,18 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
   function control(event) {
     const el = event.target;
     const {ob,field,leg:row} = el.dataset;
+    if(ob==='quote-method'){
+      if(!Object.hasOwn(OPTION_QUOTE_METHODS,el.value)||state.quoteMethod===el.value)return;
+      state.quoteMethod=el.value;
+      try{localStorage.setItem(QUOTE_METHOD_KEY,el.value);}catch{}
+      $('quote-method-description').textContent=quoteMethodDetails[el.value];
+      state.legs.forEach((leg,i)=>{
+        if(!leg.manualEntry&&(leg.symbol||leg.awaitingEntry))setAutomaticEntry(leg,i);
+      });
+      renderQuoteViews();
+      queueQuotes();
+      return;
+    }
     if(ob==='strike-zoom'){
       const domain=rulerDomain();
       if(domain){
@@ -1515,15 +1559,16 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
         state.vertical.structure=value;resetVerticalTemplate();renderVertical();return;
       }
       if(verticalField==='side1'||verticalField==='side2'){
-        state.vertical[verticalField]=value;renderVerticalSummary();return;
+        state.vertical[verticalField]=value;renderVertical();return;
       }
       if(verticalField==='strike1'||verticalField==='strike2'){
         state.vertical[verticalField]=value;
         const row=verticalRow(value),legNumber=verticalField.slice(-1);
         state.vertical['manualEntry'+legNumber]=false;
-        state.vertical['entry'+legNumber]=verticalMid(row);
+        const side=state.vertical['side'+legNumber];
+        state.vertical['entry'+legNumber]=verticalEntry(row,side);
         v('entry'+legNumber).value=state.vertical['entry'+legNumber];
-        v('quote'+legNumber).textContent=verticalQuoteLabel(row);
+        v('quote'+legNumber).textContent=verticalQuoteLabel(row,side);
         renderVerticalSummary();queueQuotes();return;
       }
       if(verticalField==='entry1'||verticalField==='entry2'||verticalField==='quantity'){
@@ -1540,6 +1585,7 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
       if(changesContract&&(leg.symbol||leg.resolveQuote)) {
         leg.entry='';
         leg.awaitingEntry=true;
+        leg.manualEntry=false;
         $('legs').querySelector('[data-field="entry"][data-leg="'+row+'"]').value='';
         clearPackage();
       }
@@ -1551,7 +1597,8 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
         $('legs').querySelector('[data-quote-row="'+row+'"]').textContent=ownerToken?'Looking up latest quote…':'—';
         queueQuotes();
       }
-      if(field==='entry')leg.awaitingEntry=false;
+      if(field==='entry'){leg.awaitingEntry=false;leg.manualEntry=true;}
+      if(field==='side'&&state.quoteMethod==='market'&&leg.symbol&&!leg.manualEntry)setAutomaticEntry(leg,Number(row));
       renderRuler();
       refreshMarks();
       return;
@@ -1619,6 +1666,9 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
       '<button type="button" class="btn" data-ob="preset-apply">Apply preset</button></div>'+
       '<details class="options-dock-setup" data-ob="dock-setup"><summary>Ticker &amp; presets</summary></details>'+
       '<div class="options-expirations" data-ob="expirations"><div class="options-section-title"><h2>Expiration</h2><small data-ob="expiry-mode"></small></div><div class="options-date-strip" data-ob="expiry-strip" role="group" aria-label="Available expirations"></div></div>'+
+      '<div class="options-quote-method"><label>Quote pricing <select data-ob="quote-method">'+
+      Object.entries(OPTION_QUOTE_METHODS).map(([method,label])=>option(method,label,method===state.quoteMethod)).join('')+
+      '</select></label><small data-ob="quote-method-description">'+esc(quoteMethodDetails[state.quoteMethod])+'</small></div>'+
       '<section class="panel options-vertical" aria-label="Vertical spread builder"><div class="panel-header"><div><h2>Vertical spread builder</h2><p class="section-note">Two listed legs · same expiration · equal contract quantity</p></div><button type="button" class="btn small" data-vertical-action="refresh">Refresh strikes</button></div>'+
       '<div class="panel-body"><div class="options-vertical-settings">'+
       '<label class="field">Expiration<select data-vertical="expiry" id="vertical-expiry" aria-label="Vertical expiration"></select></label>'+
@@ -1638,9 +1688,9 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
       '<p class="options-vertical-quote" data-ob="vertical-quote2" id="vertical-quote2">No recent quote</p></article></div>'+
       '<div class="options-vertical-summary options-metrics" data-ob="vertical-summary" aria-live="polite"></div>'+
       '<p class="options-vertical-status" data-ob="vertical-status" role="status">Load recent option quotes to build a vertical spread.</p>'+
-      '<div class="options-vertical-actions"><button type="button" class="btn small" data-vertical-action="midpoints">Use quote midpoints</button>'+
+      '<div class="options-vertical-actions"><button type="button" class="btn small" data-vertical-action="use-pricing">Use selected quote prices</button>'+
       '<button type="button" class="btn primary" data-vertical-action="apply">Replace positions with this spread</button></div>'+
-      '<p class="section-note">Entry premiums start at the indicative bid/ask midpoint and remain editable. Max profit, max loss, breakeven and risk/reward use exact expiration intrinsic value and selected entry premiums, including fees. Applying replaces the current Options Builder position and updates the existing Chart Lab P&amp;L overlay.</p></div></section>'+
+      '<p class="section-note">Entry premiums follow the selected quote method and remain editable. Max profit, max loss, breakeven and risk/reward use exact expiration intrinsic value and selected entry premiums, including fees. Applying replaces the current Options Builder position and updates the existing Chart Lab P&amp;L overlay.</p></div></section>'+
       '<div class="options-favorites"><select data-ob="favorite" aria-label="Starred trade presets"></select>'+
       '<button type="button" class="btn small" data-ob="favorite-toggle" aria-label="Star this trade">☆</button></div>'+
       '<div class="options-ruler-head"><h2>Strikes</h2><p class="options-horizontal-hint">Drag ruler to pan · Drag leg to move · Hold to edit</p><p class="options-dock-hint">Drag scale to pan · Swipe legs outward · Hold to edit</p></div>'+
@@ -1676,7 +1726,7 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
       '<button type="button" class="btn small" data-ob="clear">Clear</button>'+
       '<button type="button" class="btn small primary" data-ob="manual">Add manual leg</button></div></div>'+
       '<div class="table-wrap"><table class="data-table options-legs"><thead><tr><th>Side</th><th>Type</th><th>Strike</th><th>Expiration</th>'+
-      '<th>Contracts</th><th>Entry per unit</th><th>Bid / ask</th><th></th></tr></thead><tbody data-ob="legs"></tbody></table></div>'+
+      '<th>Contracts</th><th>Entry per unit</th><th>Quotes</th><th></th></tr></thead><tbody data-ob="legs"></tbody></table></div>'+
       '<div class="panel-body"><div class="options-fields"><label class="field">Entry fee per contract<input data-ob="fee" type="number" min="0" step="any" value="'+esc(state.fee)+'"></label>'+
       '<label class="field">Net package premium in dollars<input data-ob="package" type="number" step="any" placeholder="Optional · credit is negative" value="'+esc(state.package)+'"></label></div>'+
       '<div class="options-estimates muted" data-ob="estimates"></div><div class="subtle" data-ob="greeks"></div></div></details>'+
@@ -1685,7 +1735,7 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
       '<label class="field">Strike window<select data-ob="width">'+[['0.05','±5%'],['0.10','±10%'],['0.15','±15%'],['0.30','±30%'],['0.6','±60%']].map(([v,label])=>option(v,label,v===state.width)).join('')+
       '</select></label><button type="button" class="btn" data-ob="refresh-chain">Load chain</button>'+
       '<span class="section-note">Alpaca indicative options quotes · up to one hour old</span></div>'+
-      '<div class="table-wrap options-chain"><table class="data-table"><thead><tr><th>Type</th><th>Strike</th><th>Bid / ask</th><th>Quote time</th><th>IV</th><th>Open interest</th><th></th></tr></thead><tbody data-ob="chain"></tbody></table></div></div>'+
+      '<div class="table-wrap options-chain"><table class="data-table"><thead><tr><th>Type</th><th>Strike</th><th>Bid / ask</th><th>Quote time</th><th>Last trade</th><th>IV</th><th>Open interest</th><th></th></tr></thead><tbody data-ob="chain"></tbody></table></div></div>'+
       '<dialog class="options-leg-editor" data-ob="leg-editor" aria-labelledby="leg-edit-title"></dialog>';
     root.addEventListener('click',action);
     root.addEventListener('input',control);

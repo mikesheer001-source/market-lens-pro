@@ -1,3 +1,4 @@
+import {OPTION_QUOTE_METHODS} from './options-quote-pricing.js';
 import {createHistoryCache,frameLatest} from './history-cache.js';
 import {createMedianDotLayer,projectionChartSlots} from './options-median-chart.js';
 import {readChartWorkspace,writeChartWorkspace,chartAlertLevels,chartOptionLevels,matchingTradeMarkers} from './chart-workspace.js';
@@ -2728,7 +2729,8 @@ async function initApp(){
       const value=activePayoff?.available?activePayoff.pnlAt(latest.close):null;
       const mark=activeOptionsPnl?.markPnl;
       const quoteMark=Number.isFinite(mark)?
-        (activeOptionsPnl.feed==='indicative'?'Indicative P&L ':'Quote P&L ')+signedPayoff(mark)+
+        (activeOptionsPnl.feed==='indicative'?'Indicative ':'')+
+        OPTION_QUOTE_METHODS[activeOptionsPnl.method]+' P&L '+signedPayoff(mark)+
         ' as of '+payoffDateLabel(activeOptionsPnl.quoteTime,true):activeOptionsPnl?.reason;
       const scenario=Number.isFinite(value)?(activePayoff.mode==='expiry'?'Expiry ':'Modeled ')+
         signedPayoff(value)+' at $'+format(latest.close):activePayoff?.reason;
@@ -2736,7 +2738,7 @@ async function initApp(){
       node.className='chart-options-pnl-readout '+(Number.isFinite(sign)?(sign>=0?'positive':'negative'):'muted');
       node.textContent=[...new Set([scenario,quoteMark].filter(Boolean))].join(' · ');
       node.title=activePayoff?.available?'Curve anchored on '+payoffDateLabel(activePayoff.date,true)+
-        '. The dot uses the latest chart price. The quote-based mark uses the latest available bid/ask prices.':node.textContent;
+        '. The dot uses the latest chart price. The quote-based mark uses the selected Options Builder pricing method.':node.textContent;
     };
     refreshWorkspaceOverlays=()=>{
       if(!el.isConnected)return;

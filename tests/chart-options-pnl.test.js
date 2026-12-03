@@ -143,3 +143,20 @@ test('shortens unbounded payoff tails and draws a continuation arrow in the payo
     assert.ok(arrow.path[1][1]>380,'draw the tip near the breakeven, well below the top of the chart');
   }
 });
+
+test('mid, last and market marks use the correct prices and independent timestamps',()=>{
+  const snapshot=position();
+  snapshot.quoteMethod='mid';
+  assert.equal(chartOptionsPnl(snapshot,'SPY',bars,now).markPnl,0);
+  snapshot.quoteMethod='market';
+  assert.equal(chartOptionsPnl(snapshot,'SPY',bars,now).markPnl,-100);
+  snapshot.quoteMethod='last';
+  assert.equal(chartOptionsPnl(snapshot,'SPY',bars,now).status,'missing-live-quotes');
+  snapshot.legs[0].quote={last:2.9,tradeTime:now-10000};
+  snapshot.legs[1].quote={last:1.2,tradeTime:now-15000};
+  const last=chartOptionsPnl(snapshot,'SPY',bars,now);
+  assert.equal(last.markPnl,70);
+  assert.equal(last.quoteTime,now-15000);
+  snapshot.legs[1].quote.tradeTime=now-3_600_001;
+  assert.equal(chartOptionsPnl(snapshot,'SPY',bars,now).status,'stale-live-quotes');
+});
