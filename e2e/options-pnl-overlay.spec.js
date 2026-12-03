@@ -67,13 +67,13 @@ test('anchors the sideways payoff to the scenario date and keeps the dot at the 
     const url=new URL(route.request().url());
     if(url.pathname.endsWith('/device'))return route.fulfill({status:204});
     if(url.pathname.endsWith('/expirations'))return route.fulfill({json:{
-      feed:'indicative',expirations:[expiry],underlying:{value:100,time:quoteTime,feed:'IEX'}
+      feed:'opra',expirations:[expiry],underlying:{value:100,time:quoteTime,feed:'IEX'}
     }});
-    if(url.pathname.endsWith('/chain'))return route.fulfill({json:{feed:'indicative',contracts:[
+    if(url.pathname.endsWith('/chain'))return route.fulfill({json:{feed:'opra',contracts:[
       {symbol:symbols[0],root:'SPY',type:'call',expiry,strike:100,multiplier:100,quote:{bid:2,ask:3,time:quoteTime}},
       {symbol:symbols[1],root:'SPY',type:'call',expiry,strike:105,multiplier:100,quote:{bid:1,ask:2,time:quoteTime}}
     ]}});
-    if(url.pathname.endsWith('/snapshots'))return route.fulfill({json:{feed:'indicative',quotes:{
+    if(url.pathname.endsWith('/snapshots'))return route.fulfill({json:{feed:'opra',quotes:{
       [symbols[0]]:{bid:2,ask:3,time:quoteTime},[symbols[1]]:{bid:1,ask:2,time:quoteTime}
     }}});
     return route.fulfill({status:404,json:{error:'Unexpected options request'}});
@@ -118,10 +118,12 @@ test('anchors the sideways payoff to the scenario date and keeps the dot at the 
   await expect(page.locator('#options-pnl-readout')).toContainText('Expiry +$950.00 at $110.00');
 
   await workspaceBuilder.getByLabel('Leg 2 expiry').fill(unquotedExpiry);
+  await workspaceBuilder.getByLabel('Leg 2 entry').fill('1.5');
   await expect(page.locator('#price-chart')).toHaveAttribute('data-options-pnl-status','missing-live-quotes');
   await expect(page.locator('#price-chart')).toHaveAttribute('data-options-payoff-mode','modeled');
   await expect(page.locator('#options-pnl-readout')).toContainText('Fresh live bid/ask quotes');
   await workspaceBuilder.getByLabel('Leg 2 expiry').fill(expiry);
+  await expect(page.locator('#price-chart')).toHaveAttribute('data-options-pnl-status','ready');
   const dockToggle=page.locator('#chart-lab-panel').getByRole('button',{name:'Options Builder',exact:true});
   await dockToggle.click();
   const date=page.locator('#chart-options-dock').getByRole('slider',{name:'Scenario date'});
@@ -142,6 +144,8 @@ test('anchors the sideways payoff to the scenario date and keeps the dot at the 
   const dockBuilder=page.locator('#chart-options-dock');
   await dockBuilder.getByLabel('Leg 1 expiry').fill(unquotedExpiry);
   await dockBuilder.getByLabel('Leg 2 expiry').fill(unquotedExpiry);
+  await dockBuilder.getByLabel('Leg 1 entry').fill('3.5');
+  await dockBuilder.getByLabel('Leg 2 entry').fill('1.5');
   await expect(page.locator('#price-chart')).toHaveAttribute('data-options-payoff-date',unquotedExpiry);
   await expect.poll(()=>dateAligned('Dec 26')).toBe(true);
   await configure(page,{optionsPnl:false});

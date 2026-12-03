@@ -36,22 +36,21 @@ test('the private setup link approves this browser and reloads quotes automatica
       expect(authorization).toMatch(/^Bearer [a-f0-9]{64}$/);
       return route.fulfill({status:204});
     }
-    expect(url.searchParams.get('feed')).toBe('indicative');
+    expect(url.searchParams.get('feed')).toBe('opra');
     expect(request.headers().authorization).toBe(authorization);
     if (url.pathname.endsWith('/expirations')) return route.fulfill({json:{
-      feed:'indicative',expirations:[expiry],underlying:{value:500,time,feed:'IEX'}}});
-    if (url.pathname.endsWith('/chain')) return route.fulfill({json:{feed:'indicative',contracts:[
+      feed:'opra',expirations:[expiry],underlying:{value:500,time,feed:'IEX'}}});
+    if (url.pathname.endsWith('/chain')) return route.fulfill({json:{feed:'opra',contracts:[
       {symbol,root:'SPY',type:'call',expiry,strike:500,multiplier:100,quote:initial}]}});
-    return route.fulfill({json:{feed:'indicative',quotes:{[symbol]:{...initial,bid:2,ask:3}}}});
+    return route.fulfill({json:{feed:'opra',quotes:{[symbol]:{...initial,bid:2,ask:3}}}});
   });
   await page.goto('./#options-setup='+'b'.repeat(64));
   const builder=page.locator('#options-builder');
   const status=builder.locator('[data-ob=status]');
-  await expect(status).toContainText('Indicative');
+  await expect(status).toContainText('Real-time OPRA');
   await expect(page).not.toHaveURL(/options-setup/);
   await builder.getByRole('button',{name:'Buy',exact:true}).click();
   await expect(builder.getByLabel('Leg 1 entry')).toHaveValue('1.5');
-  await builder.getByRole('button',{name:'Refresh prices'}).click();
   await expect(builder.getByText('$250.00 debit')).toBeVisible();
   await expect(builder.getByLabel('Leg 1 entry')).toHaveValue('1.5');
   await page.reload();
@@ -67,12 +66,15 @@ test('drags quoted legs between listed strikes and rolls to a tapped expiration'
     const url = new URL(route.request().url());
     if (url.pathname.endsWith('/device')) return route.fulfill({status:204});
     if (url.pathname.endsWith('/expirations')) return route.fulfill({json:{
-      feed:'indicative', expirations, underlying:{value:100,time,feed:'IEX'}
+      feed:'opra', expirations, underlying:{value:100,time,feed:'IEX'}
     }});
-    const expiry = url.searchParams.get('expiry');
-    const contracts = [95,100,105,110].map(strike => ({symbol:'SPY'+expiry+strike,root:'SPY',
-      type:'call', expiry, strike, multiplier:100, quote:{bid:strike===105 ? 2 : 3,ask:strike===105 ? 3 : 4,time}}));
-    return route.fulfill({json:{feed:'indicative',contracts}});
+    const expiry = url.searchParams.get('expiry') || expirations[0];
+    const contractsFor=date=>[95,100,105,110].map(strike => ({symbol:'SPY'+date+strike,root:'SPY',
+      type:'call', expiry:date, strike, multiplier:100, quote:{bid:strike===105 ? 2 : 3,ask:strike===105 ? 3 : 4,time}}));
+    const contracts= url.pathname.endsWith('/snapshots') ? expirations.flatMap(contractsFor) : contractsFor(expiry);
+    if(url.pathname.endsWith('/snapshots'))return route.fulfill({json:{feed:'opra',
+      quotes:Object.fromEntries(contracts.map(row=>[row.symbol,row.quote]))}});
+    return route.fulfill({json:{feed:'opra',contracts}});
   });
   await page.goto('./#options-setup='+'b'.repeat(64));
   const builder = page.locator('#options-builder');
@@ -110,11 +112,13 @@ async function gotoBuilderWithGreeks(page) {
     const url = new URL(route.request().url());
     if (url.pathname.endsWith('/device')) return route.fulfill({status:204});
     if (url.pathname.endsWith('/expirations')) return route.fulfill({json:{
-      feed:'indicative',expirations:[expiration],underlying:{value:100,time,feed:'IEX'}}});
+      feed:'opra',expirations:[expiration],underlying:{value:100,time,feed:'IEX'}}});
     const contracts = [95,100,105,110].flatMap(strike => ['call','put'].map(type => ({
       symbol:'SPY'+expiration+strike+type[0].toUpperCase(),root:'SPY',type,expiry:expiration,
       strike,multiplier:100,quote:{bid:3,ask:4,time,iv:0.25,greeks}})));
-    return route.fulfill({json:{feed:'indicative',contracts}});
+    if(url.pathname.endsWith('/snapshots'))return route.fulfill({json:{feed:'opra',
+      quotes:Object.fromEntries(contracts.map(row=>[row.symbol,row.quote]))}});
+    return route.fulfill({json:{feed:'opra',contracts}});
   });
   await page.goto('./#options-setup='+'b'.repeat(64));
   const builder = page.locator('#options-builder');
@@ -224,7 +228,7 @@ test('the chart dock rolls same-expiry trades together and supports touch editin
     const url=new URL(route.request().url());
     if(url.pathname.endsWith('/device'))return route.fulfill({status:204});
     if(url.pathname.endsWith('/expirations'))return route.fulfill({json:{
-      feed:'indicative',expirations:dates,underlying:{value:100,time,feed:'IEX'}
+      feed:'opra',expirations:dates,underlying:{value:100,time,feed:'IEX'}
     }});
     if(url.pathname.endsWith('/chain')){
       const expiry=url.searchParams.get('expiry');
@@ -234,10 +238,10 @@ test('the chart dock rolls same-expiry trades together and supports touch editin
           json:{error:'Quote rate limit reached.'}});
       }
       if(expiry===far&&holdFar){farRequested=true;await farResponse;}
-      return route.fulfill({json:{feed:'indicative',contracts:contracts(expiry)}});
+      return route.fulfill({json:{feed:'opra',contracts:contracts(expiry)}});
     }
     const quotes=Object.fromEntries(dates.flatMap(contracts).map(row=>[row.symbol,row.quote]));
-    return route.fulfill({json:{feed:'indicative',quotes}});
+    return route.fulfill({json:{feed:'opra',quotes}});
   });
   await page.setViewportSize({width:390,height:844});
   await page.goto('./#options-setup='+'b'.repeat(64));
@@ -370,4 +374,63 @@ test('dragging the group price handle shifts all manual legs together without ch
   await expect(b.getByLabel('Underlying reference price')).toHaveValue('100');
   const shifted=Number(await a.inputValue());await handle.focus();await handle.press('ArrowLeft');
   await expect.poll(async()=>Number(await a.inputValue())).toBeLessThan(shifted);
+});
+
+test('the chart dock resolves edited contracts and clears stale or failed live quotes on both panels',async({page})=>{
+  await page.clock.install();
+  const now=Date.now();
+  const expiry=new Date(now+21*86_400_000).toISOString().slice(0,10);
+  const quote={bid:3,ask:4,time:new Date(now).toISOString()};
+  const contracts=[98,100,103,106].map(strike=>({
+    symbol:'SPY'+expiry+'C'+strike,root:'SPY',type:'call',expiry,strike,multiplier:100,quote
+  }));
+  const requests=[];
+  let deny=false,recovered=false;
+  await page.route('**/api/options/**',route=>{
+    const url=new URL(route.request().url());
+    if(url.pathname.endsWith('/device'))return route.fulfill({status:204});
+    expect(url.searchParams.get('feed')).toBe('opra');
+    if(url.pathname.endsWith('/expirations'))return route.fulfill({json:{
+      feed:'opra',expirations:[expiry],underlying:{value:100,time:quote.time,feed:'IEX'}
+    }});
+    if(url.pathname.endsWith('/chain'))return route.fulfill({json:{feed:'opra',contracts}});
+    const symbols=url.searchParams.get('symbols').split(',');
+    requests.push(...symbols);
+    if(deny)return route.fulfill({status:403,json:{error:'OPRA is unavailable for this Alpaca connection.'}});
+    const quotes=Object.fromEntries(symbols.map(symbol=>[symbol,{
+      bid:5,ask:6,time:symbol===contracts[2].symbol&&!recovered?new Date(now-180_000).toISOString():quote.time
+    }]));
+    return route.fulfill({json:{feed:'opra',quotes}});
+  });
+  await page.goto('./#options-setup='+'b'.repeat(64));
+  const builder=page.locator('#options-builder');
+  await expect(builder.locator('[data-ob=status]')).toContainText('4 contracts');
+  await page.locator('.sidebar [data-tab="charts"]').click();
+  await page.locator('[data-action="chart-options-toggle"]').click();
+  const dock=page.locator('#chart-options-dock');
+  await dock.getByRole('button',{name:'+ Buy Call',exact:true}).click();
+  const cell=builder.locator('[data-quote-row="0"]');
+  await expect(cell).toContainText('$5.00 / $6.00');
+
+  await dock.getByLabel('Leg 1 strike',{exact:true}).fill('103');
+  await dock.getByLabel('Leg 1 strike',{exact:true}).press('Tab');
+  await expect.poll(()=>requests.includes(contracts[2].symbol)).toBe(true);
+  await expect(cell).toHaveText('No fresh live quote');
+  await expect(builder.getByLabel('Leg 1 entry')).toHaveValue('');
+  await expect(builder.locator('[data-ob=quote-status]')).toContainText('Fresh OPRA quotes unavailable');
+
+  await page.locator('.sidebar [data-tab="options"]').click();
+  await expect(builder.getByLabel('Leg 1 strike',{exact:true})).toHaveValue('103');
+  await expect(cell).toHaveText('No fresh live quote');
+  recovered=true;
+  await page.clock.fastForward(21_000);
+  await expect(cell).toContainText('$5.00 / $6.00');
+  await expect(builder.getByLabel('Leg 1 entry')).toHaveValue('5.5');
+
+  deny=true;
+  await page.clock.fastForward(21_000);
+  await expect(cell).toHaveText('No fresh live quote');
+  await expect(builder.locator('[data-ob=quote-status]')).toContainText('Check the Alpaca subscription and OPRA agreement');
+  await expect(builder.getByLabel('Leg 1 entry')).toHaveValue('5.5');
+  await expect(builder.locator('[data-ob=estimates]')).toContainText('Fresh OPRA bid and ask quotes are required');
 });

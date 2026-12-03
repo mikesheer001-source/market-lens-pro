@@ -15,13 +15,13 @@ test('builds call debit and put credit verticals from live contracts and updates
  await page.route('**/api/options/**',route=>{
   const url=new URL(route.request().url());
   if(url.pathname.endsWith('/device'))return route.fulfill({status:204});
-  if(url.pathname.endsWith('/expirations'))return route.fulfill({json:{feed:'indicative',expirations:[expiry],
+  if(url.pathname.endsWith('/expirations'))return route.fulfill({json:{feed:'opra',expirations:[expiry],
     underlying:{value:100,time:quoteTime,feed:'IEX'}}});
-  if(url.pathname.endsWith('/chain'))return route.fulfill({json:{feed:'indicative',contracts:strikes.flatMap(strike=>[
+  if(url.pathname.endsWith('/chain'))return route.fulfill({json:{feed:'opra',contracts:strikes.flatMap(strike=>[
     {symbol:'SPY'+expiry+'C'+strike,root:'SPY',type:'call',expiry,strike,multiplier:100,quote:{bid:calls[strike][0],ask:calls[strike][1],time:quoteTime}},
     {symbol:'SPY'+expiry+'P'+strike,root:'SPY',type:'put',expiry,strike,multiplier:100,quote:{bid:puts[strike][0],ask:puts[strike][1],time:quoteTime}}
   ])}});
-  if(url.pathname.endsWith('/snapshots'))return route.fulfill({json:{feed:'indicative',quotes:Object.fromEntries(strikes.flatMap(strike=>[
+  if(url.pathname.endsWith('/snapshots'))return route.fulfill({json:{feed:'opra',quotes:Object.fromEntries(strikes.flatMap(strike=>[
     ['C',calls[strike]],['P',puts[strike]]
   ].map(([type,[bid,ask]])=>['SPY'+expiry+type+strike,{bid,ask,time:quoteTime}])))}});
   return route.fulfill({status:404,json:{error:'Unexpected options request'}});
