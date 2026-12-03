@@ -1,3 +1,4 @@
+import {OPTIONS_QUOTE_MAX_AGE_MS} from './options-api.js';
 import {expirationTime,expiryStats,initialDebit} from './options-payoff.js';
 const numeric=value=>value===''||value==null?null:Number(value);
 const invalid=reason=>({valid:false,reason});
@@ -8,7 +9,7 @@ function freshQuote(quote,now,maxAgeMs){
     Number.isFinite(time)&&time<=now+60_000&&now-time<=maxAgeMs;
 }
 /** Exact two-leg expiration risk for a same-expiry, same-type, 1:1 vertical spread. */
-export function verticalSpreadMetrics(legs,fee=0,now=Date.now(),maxQuoteAgeMs=120_000){
+export function verticalSpreadMetrics(legs,fee=0,now=Date.now(),maxQuoteAgeMs=OPTIONS_QUOTE_MAX_AGE_MS){
   if(!Array.isArray(legs)||legs.length!==2)return invalid('A vertical spread needs exactly two option legs.');
   const normalized=legs.map(leg=>({...leg,strike:numeric(leg.strike),quantity:numeric(leg.quantity),
     entry:numeric(leg.entry),multiplier:numeric(leg.multiplier)??100}));
@@ -29,7 +30,7 @@ export function verticalSpreadMetrics(legs,fee=0,now=Date.now(),maxQuoteAgeMs=12
   if(normalized.some(leg=>!Number.isFinite(leg.entry)||leg.entry<0||leg.entry>1e6))
     return invalid('Enter a valid non-negative premium for each leg.');
   if(normalized.some(leg=>!leg.symbol||!freshQuote(leg.quote,now,maxQuoteAgeMs)))
-    return invalid('Fresh live bid/ask quotes are required for both listed contracts.');
+    return invalid('Recent bid/ask quotes are required for both listed contracts.');
   if(!Number.isFinite(fee)||fee<0||fee>10000)return invalid('Enter a valid fee per contract.');
   const netEntry=initialDebit(normalized,fee),stats=expiryStats(normalized,netEntry);
   const maxProfit=stats.high,maxLoss=Math.max(0,-stats.low);

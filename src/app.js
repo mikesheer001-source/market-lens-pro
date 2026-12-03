@@ -2727,14 +2727,16 @@ async function initApp(){
       node.hidden=false;
       const value=activePayoff?.available?activePayoff.pnlAt(latest.close):null;
       const mark=activeOptionsPnl?.markPnl;
-      const live=Number.isFinite(mark)?'Live '+signedPayoff(mark):activeOptionsPnl?.reason;
+      const quoteMark=Number.isFinite(mark)?
+        (activeOptionsPnl.feed==='indicative'?'Indicative P&L ':'Quote P&L ')+signedPayoff(mark)+
+        ' as of '+payoffDateLabel(activeOptionsPnl.quoteTime,true):activeOptionsPnl?.reason;
       const scenario=Number.isFinite(value)?(activePayoff.mode==='expiry'?'Expiry ':'Modeled ')+
         signedPayoff(value)+' at $'+format(latest.close):activePayoff?.reason;
       const sign=Number.isFinite(value)?value:mark;
       node.className='chart-options-pnl-readout '+(Number.isFinite(sign)?(sign>=0?'positive':'negative'):'muted');
-      node.textContent=[...new Set([scenario,live].filter(Boolean))].join(' · ');
+      node.textContent=[...new Set([scenario,quoteMark].filter(Boolean))].join(' · ');
       node.title=activePayoff?.available?'Curve anchored on '+payoffDateLabel(activePayoff.date,true)+
-        '. The dot uses the latest chart price. The live mark uses current bid/ask quotes.':node.textContent;
+        '. The dot uses the latest chart price. The quote-based mark uses the latest available bid/ask prices.':node.textContent;
     };
     refreshWorkspaceOverlays=()=>{
       if(!el.isConnected)return;

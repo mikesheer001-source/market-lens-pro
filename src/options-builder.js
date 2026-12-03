@@ -2,7 +2,7 @@ import {MAX_LEGS, PRESETS, boxRate, expirationTime, expiryPnl, expiryStats, init
   netGreeks, quoteEstimates, scenarioPnl, optionsScenarioDate} from './options-payoff.js';
 import {nearestStrike, strikeDomain, strikeTargets, groupStrikeTargets} from './options-strike-ruler.js';
 import {verticalSpreadMetrics} from './options-vertical.js';
-import {OPTIONS_DEVICE_KEY, getOptionsDevice, optionsApiUrl, requestOptions} from './options-api.js';
+import {OPTIONS_DEVICE_KEY, OPTIONS_QUOTE_MAX_AGE_MS, getOptionsDevice, optionsApiUrl, requestOptions} from './options-api.js';
 
 const DAY = 86_400_000;
 const PENDING_KEY = 'market-lens-options-device-pending-v1';
@@ -26,10 +26,9 @@ const numeric = v => v === '' || v == null || !Number.isFinite(Number(v)) ? null
 const index = symbol => ['SPX','SPXW','XSP'].includes(symbol);
 const maxLegMessage = 'The builder supports up to eight legs.';
 const FIELDS = ['delta','gamma','theta','vega','rho'];
-const feed = 'opra';
-const feedName = 'Real-time OPRA';
-const QUOTE_MAX_AGE = 120_000;
-const quoteUnavailable = 'No fresh live quote';
+const feed = 'indicative';
+const feedName = 'Alpaca indicative';
+const quoteUnavailable = 'No recent quote';
 const shortPrice = new Intl.NumberFormat('en-US',{maximumFractionDigits:2});
 const expiryFormat = new Intl.DateTimeFormat('en-US',{month:'short',day:'numeric',year:'numeric',timeZone:'UTC'});
 const expiryDayFormat = new Intl.DateTimeFormat('en-US',{month:'short',day:'numeric',timeZone:'UTC'});
@@ -47,12 +46,12 @@ function expiryLabel(leg) {
 function quoteAge(quote) {
   const time = Date.parse(quote?.time);
   if (!Number.isFinite(time)) return 'No quote';
-  return usTime(time) + (Date.now() - time > 120_000 ? ' · 2m+ old' : '');
+  return usTime(time);
 }
 function freshQuote(quote,now=Date.now()) {
   const bid=numeric(quote?.bid),ask=numeric(quote?.ask),time=Date.parse(quote?.time);
   return bid!=null&&bid>=0&&ask!=null&&ask>0&&ask>=bid&&Number.isFinite(time)&&
-    time<=now+60_000&&now-time<=QUOTE_MAX_AGE ? quote : null;
+    time<=now+60_000&&now-time<=OPTIONS_QUOTE_MAX_AGE_MS ? quote : null;
 }
 function midpoint(quote) {
   return quote ? Number(((Number(quote.bid)+Number(quote.ask))/2).toFixed(4)) : '';
@@ -199,8 +198,6 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
     try {
       return await requestOptions(path,params,signal,{worker:root.dataset.worker,token:ownerToken,feed});
     } catch(error) {
-      if (error.status===403 && error.message.startsWith('OPRA is unavailable'))
-        error.message='Real-time OPRA quotes unavailable. Check the Alpaca subscription and OPRA agreement.';
       if (error.status===429&&!signal.aborted) nextPoll=Date.now()+1000*error.retryAfter;
       throw error;
     }
@@ -263,7 +260,7 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
       chains.set(state.expiry, data);
       const rolled = rollLegs(data);
       setMessage(chain.some(row=>freshQuote(row.quote)) ? feedName+' · '+chain.length+' contracts' :
-        'No fresh OPRA quotes in this strike range.');
+        'No indicative quotes within 15 minutes in this strike range.');
       if (rolled) setMessage(message+' · '+rolled);
       setLegQuotes(new Map(chain.map(row=>[row.symbol,freshQuote(row.quote)])));
       renderQuoteViews();
@@ -312,7 +309,7 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
     });
     const missing=state.legs.some(leg=>(leg.symbol||leg.resolveQuote)&&!freshQuote(leg.quote));
     const status=$('quote-status');
-    status.textContent=quoteError || (missing ? 'Fresh OPRA quotes unavailable for one or more legs.' : '');
+    status.textContent=quoteError || (missing ? 'Recent indicative quotes unavailable for one or more legs.' : '');
     status.hidden=!status.textContent;
     renderChain();
     refreshMarks();
@@ -369,7 +366,7 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
       replaceQuotes(new Map(symbols.map(symbol=>[symbol,freshQuote(quotes[symbol])])));
       const unavailable=symbols.some(symbol=>!freshQuote(quotes[symbol])) ||
         state.legs.some(leg=>leg.resolveQuote);
-      quoteError=unavailable?'Fresh OPRA quotes unavailable for one or more selected contracts.':'';
+      quoteError=unavailable?'Recent indicative quotes unavailable for one or more selected contracts.':'';
       if(force&&!unavailable)setMessage(feedName+' · selected quotes refreshed');
       renderQuoteViews();
     } catch (error) {
@@ -835,7 +832,7 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
   }
   function verticalQuoteLabel(row) {
     const quote=freshQuote(row?.quote);
-    return quote?'Live bid / ask: '+dollars(quote.bid)+' / '+dollars(quote.ask)+' · '+quoteAge(quote):quoteUnavailable;
+    return quote?'Indicative bid / ask: '+dollars(quote.bid)+' / '+dollars(quote.ask)+' · '+quoteAge(quote):quoteUnavailable;
   }
   function renderVerticalSummary() {
     const summary=$('vertical-summary'),status=$('vertical-status');
@@ -844,7 +841,7 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
     const quantity=numeric(state.vertical.quantity),entries=[numeric(state.vertical.entry1),numeric(state.vertical.entry2)];
     if(!rows.every(row=>freshQuote(row?.quote))){
       summary.innerHTML='';
-      status.textContent='Load fresh live option quotes for at least two strikes at the selected expiration.';
+      status.textContent='Load recent option quotes for at least two strikes at the selected expiration.';
       return;
     }
     if(!Number.isInteger(quantity)||quantity<1||quantity>10000){
@@ -871,7 +868,7 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
     const expiryControl=v('expiry');
     if(!expiryControl)return;
     expiryControl.innerHTML=expirations.length?expirations.map(date=>option(date,date,date===state.expiry)).join(''):
-      option('','No live expirations loaded');
+      option('','No expirations loaded');
     expiryControl.value=state.expiry||'';
     if(state.vertical.expiry!==state.expiry){
       state.vertical.expiry=state.expiry;
@@ -909,7 +906,7 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
   function applyVerticalSpread() {
     const rows=[verticalRow(state.vertical.strike1),verticalRow(state.vertical.strike2)];
     const quantity=numeric(state.vertical.quantity),entries=[numeric(state.vertical.entry1),numeric(state.vertical.entry2)];
-    if(!rows.every(row=>freshQuote(row?.quote)))return setMessage('Choose two strikes with fresh live quotes from the selected expiration.');
+    if(!rows.every(row=>freshQuote(row?.quote)))return setMessage('Choose two strikes with recent quotes from the selected expiration.');
     if(!Number.isInteger(quantity)||quantity<1||quantity>10000)
       return setMessage('Enter a whole-number quantity from 1 to 10,000.');
     if(entries.some(value=>value==null||value<0||value>1e6))
@@ -1029,7 +1026,7 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
       '<span>Buy at ask / sell at bid <strong>'+premium(estimates.natural)+'</strong></span>'+
       '<button type="button" class="btn small" data-ob="use-mid">Use midpoint as entry</button>'+
       '<button type="button" class="btn small" data-ob="use-natural">Use bid/ask as entry</button>' :
-      '<span>Fresh OPRA bid and ask quotes are required for every leg to show package prices.</span>';
+      '<span>Recent bid and ask quotes are required for every leg to show package prices.</span>';
     const showEmpty = text => {
       $('metrics').innerHTML = '';
       $('greeks').textContent = '';
@@ -1111,9 +1108,9 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
         return '<td class="'+(pnl>=0?'positive':'negative')+'">'+dollars(pnl)+'</td>';
       }).join('')+'</tr>').join('')+'</tbody></table>';
     const totals = netGreeks(legs);
-    const greekText = totals.liveLegs ? 'Live Greeks · '+FIELDS.map(key =>
+    const greekText = totals.liveLegs ? 'Indicative Greeks · '+FIELDS.map(key =>
       key.charAt(0).toUpperCase()+key.slice(1)+' '+num(totals[key])).join(' · ') :
-      'Live Greeks unavailable.';
+      'Indicative Greeks unavailable.';
     $('greeks').textContent = legs.length ? greekText : '';
     const payoffGreeks = $('payoff-greeks');
     if (payoffGreeks) payoffGreeks.textContent = legs.length ? greekText : '';
@@ -1226,7 +1223,7 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
         leg.resolveQuote=Boolean(ownerToken);
         leg.symbol=null;
         leg.quote=null;
-        $('legs').querySelector('[data-quote-row="'+row+'"]').textContent=ownerToken?'Looking up live quote…':'—';
+        $('legs').querySelector('[data-quote-row="'+row+'"]').textContent=ownerToken?'Looking up latest quote…':'—';
         queueQuotes();
       }
       if(field==='entry')leg.awaitingEntry=false;
@@ -1295,7 +1292,7 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
       '<button type="button" class="btn" data-ob="preset-apply">Apply preset</button></div>'+
       '<details class="options-dock-setup" data-ob="dock-setup"><summary>Ticker &amp; presets</summary></details>'+
       '<div class="options-expirations" data-ob="expirations"><div class="options-section-title"><h2>Expiration</h2><small data-ob="expiry-mode"></small></div><div class="options-date-strip" data-ob="expiry-strip" role="group" aria-label="Available expirations"></div></div>'+
-      '<section class="panel options-vertical" aria-label="Vertical spread builder"><div class="panel-header"><div><h2>Vertical spread builder</h2><p class="section-note">Two listed legs · same expiration · equal contract quantity</p></div><button type="button" class="btn small" data-vertical-action="refresh">Refresh live strikes</button></div>'+
+      '<section class="panel options-vertical" aria-label="Vertical spread builder"><div class="panel-header"><div><h2>Vertical spread builder</h2><p class="section-note">Two listed legs · same expiration · equal contract quantity</p></div><button type="button" class="btn small" data-vertical-action="refresh">Refresh strikes</button></div>'+
       '<div class="panel-body"><div class="options-vertical-settings">'+
       '<label class="field">Expiration<select data-vertical="expiry" id="vertical-expiry" aria-label="Vertical expiration"></select></label>'+
       '<label class="field">Option type<select data-vertical="type" id="vertical-type" aria-label="Vertical option type">'+option('call','Call',true)+option('put','Put')+'</select></label>'+
@@ -1304,19 +1301,19 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
       '<div class="options-vertical-legs">'+
       '<article class="options-vertical-leg"><header><h3>Leg 1</h3><span>First contract</span></header>'+
       '<label class="field">Action<select data-vertical="side1" id="vertical-side1" aria-label="First vertical contract action">'+option('buy','Buy',true)+option('sell','Sell')+'</select></label>'+
-      '<label class="field">Strike<select data-vertical="strike1" id="vertical-strike1" aria-label="First vertical contract strike">'+option('','Load live quotes')+'</select></label>'+
+      '<label class="field">Strike<select data-vertical="strike1" id="vertical-strike1" aria-label="First vertical contract strike">'+option('','Load quotes')+'</select></label>'+
       '<label class="field">Entry premium per share<input data-vertical="entry1" id="vertical-entry1" type="number" min="0" max="1000000" step="any" aria-label="First vertical contract entry premium"></label>'+
-      '<p class="options-vertical-quote" data-ob="vertical-quote1" id="vertical-quote1">No fresh live quote</p></article>'+
+      '<p class="options-vertical-quote" data-ob="vertical-quote1" id="vertical-quote1">No recent quote</p></article>'+
       '<article class="options-vertical-leg"><header><h3>Leg 2</h3><span>Second contract</span></header>'+
       '<label class="field">Action<select data-vertical="side2" id="vertical-side2" aria-label="Second vertical contract action">'+option('sell','Sell',true)+option('buy','Buy')+'</select></label>'+
-      '<label class="field">Strike<select data-vertical="strike2" id="vertical-strike2" aria-label="Second vertical contract strike">'+option('','Load live quotes')+'</select></label>'+
+      '<label class="field">Strike<select data-vertical="strike2" id="vertical-strike2" aria-label="Second vertical contract strike">'+option('','Load quotes')+'</select></label>'+
       '<label class="field">Entry premium per share<input data-vertical="entry2" id="vertical-entry2" type="number" min="0" max="1000000" step="any" aria-label="Second vertical contract entry premium"></label>'+
-      '<p class="options-vertical-quote" data-ob="vertical-quote2" id="vertical-quote2">No fresh live quote</p></article></div>'+
+      '<p class="options-vertical-quote" data-ob="vertical-quote2" id="vertical-quote2">No recent quote</p></article></div>'+
       '<div class="options-vertical-summary options-metrics" data-ob="vertical-summary" aria-live="polite"></div>'+
-      '<p class="options-vertical-status" data-ob="vertical-status" role="status">Load fresh live option quotes to build a vertical spread.</p>'+
-      '<div class="options-vertical-actions"><button type="button" class="btn small" data-vertical-action="midpoints">Use live quote midpoints</button>'+
+      '<p class="options-vertical-status" data-ob="vertical-status" role="status">Load recent option quotes to build a vertical spread.</p>'+
+      '<div class="options-vertical-actions"><button type="button" class="btn small" data-vertical-action="midpoints">Use quote midpoints</button>'+
       '<button type="button" class="btn primary" data-vertical-action="apply">Replace positions with this spread</button></div>'+
-      '<p class="section-note">Entry premiums start at the live bid/ask midpoint and remain editable. Max profit, max loss, breakeven and risk/reward use exact expiration intrinsic value and selected entry premiums, including fees. Applying replaces the current Options Builder position and updates the existing Chart Lab P&amp;L overlay.</p></div></section>'+
+      '<p class="section-note">Entry premiums start at the indicative bid/ask midpoint and remain editable. Max profit, max loss, breakeven and risk/reward use exact expiration intrinsic value and selected entry premiums, including fees. Applying replaces the current Options Builder position and updates the existing Chart Lab P&amp;L overlay.</p></div></section>'+
       '<div class="options-ruler-head"><h2>Strikes</h2><p class="options-horizontal-hint">Drag to move · Swipe away to remove · Hold to edit</p><p class="options-dock-hint">Drag vertically · Swipe outward · Hold to edit</p></div>'+
       '<div class="options-quick-add" role="group" aria-label="Add option legs">'+
       '<button type="button" class="btn small" data-quick-type="call" data-quick-side="buy">Buy Call</button>'+
@@ -1356,7 +1353,7 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
       '<label class="field">Expiration<select data-ob="expiry"></select></label>'+
       '<label class="field">Strike window<select data-ob="width">'+[['0.05','±5%'],['0.10','±10%'],['0.15','±15%'],['0.30','±30%'],['0.6','±60%']].map(([v,label])=>option(v,label,v===state.width)).join('')+
       '</select></label><button type="button" class="btn" data-ob="refresh-chain">Load chain</button>'+
-      '<span class="section-note">Real-time OPRA quotes</span></div>'+
+      '<span class="section-note">Alpaca indicative options quotes · up to 15 minutes old</span></div>'+
       '<div class="table-wrap options-chain"><table class="data-table"><thead><tr><th>Type</th><th>Strike</th><th>Bid / ask</th><th>Quote time</th><th>IV</th><th>Open interest</th><th></th></tr></thead><tbody data-ob="chain"></tbody></table></div></div>'+
       '<dialog class="options-leg-editor" data-ob="leg-editor" aria-labelledby="leg-edit-title"></dialog>';
     root.addEventListener('click',action);

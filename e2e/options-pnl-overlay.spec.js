@@ -53,7 +53,7 @@ test('anchors the sideways payoff to the scenario date and keeps the dot at the 
   });
   const expiry='2026-12-19';
   const unquotedExpiry='2026-12-26';
-  const quoteTime=now.toISOString();
+  const quoteTime=new Date(now.getTime()-12*60_000).toISOString();
   const symbols=['SPY'+expiry+'C100','SPY'+expiry+'C105'];
   const bars=[99,102,110].map((close,index)=>({
     t:new Date(Date.UTC(2026,10,24+index,21)).toISOString(),
@@ -67,13 +67,13 @@ test('anchors the sideways payoff to the scenario date and keeps the dot at the 
     const url=new URL(route.request().url());
     if(url.pathname.endsWith('/device'))return route.fulfill({status:204});
     if(url.pathname.endsWith('/expirations'))return route.fulfill({json:{
-      feed:'opra',expirations:[expiry],underlying:{value:100,time:quoteTime,feed:'IEX'}
+      feed:'indicative',expirations:[expiry],underlying:{value:100,time:quoteTime,feed:'IEX'}
     }});
-    if(url.pathname.endsWith('/chain'))return route.fulfill({json:{feed:'opra',contracts:[
+    if(url.pathname.endsWith('/chain'))return route.fulfill({json:{feed:'indicative',contracts:[
       {symbol:symbols[0],root:'SPY',type:'call',expiry,strike:100,multiplier:100,quote:{bid:2,ask:3,time:quoteTime}},
       {symbol:symbols[1],root:'SPY',type:'call',expiry,strike:105,multiplier:100,quote:{bid:1,ask:2,time:quoteTime}}
     ]}});
-    if(url.pathname.endsWith('/snapshots'))return route.fulfill({json:{feed:'opra',quotes:{
+    if(url.pathname.endsWith('/snapshots'))return route.fulfill({json:{feed:'indicative',quotes:{
       [symbols[0]]:{bid:2,ask:3,time:quoteTime},[symbols[1]]:{bid:1,ask:2,time:quoteTime}
     }}});
     return route.fulfill({status:404,json:{error:'Unexpected options request'}});
@@ -107,7 +107,7 @@ test('anchors the sideways payoff to the scenario date and keeps the dot at the 
     return anchor>0&&anchor<1&&colors['#49d79d']>=anchor&&colors['#f08b82']>=anchor&&dot?.x>=anchor;
   })).toBe(true);
   await expect(page.locator('#options-pnl-readout')).toContainText('Expiry +$400.00 at $110.00');
-  await expect(page.locator('#options-pnl-readout')).toContainText('Live −$100.00');
+  await expect(page.locator('#options-pnl-readout')).toContainText('Indicative P&L −$100.00 as of');
 
   await optionRow(page).getByRole('button',{name:'Open builder'}).click();
   const workspaceBuilder=optionsPanel(page).locator('#options-builder');
@@ -121,7 +121,7 @@ test('anchors the sideways payoff to the scenario date and keeps the dot at the 
   await workspaceBuilder.getByLabel('Leg 2 entry').fill('1.5');
   await expect(page.locator('#price-chart')).toHaveAttribute('data-options-pnl-status','missing-live-quotes');
   await expect(page.locator('#price-chart')).toHaveAttribute('data-options-payoff-mode','modeled');
-  await expect(page.locator('#options-pnl-readout')).toContainText('Fresh live bid/ask quotes');
+  await expect(page.locator('#options-pnl-readout')).toContainText('Recent bid/ask quotes');
   await workspaceBuilder.getByLabel('Leg 2 expiry').fill(expiry);
   await expect(page.locator('#price-chart')).toHaveAttribute('data-options-pnl-status','ready');
   const dockToggle=page.locator('#chart-lab-panel').getByRole('button',{name:'Options Builder',exact:true});

@@ -1,3 +1,4 @@
+import {OPTIONS_QUOTE_MAX_AGE_MS} from './options-api.js';
 import {expirationTime,expiryPnl,expiryStats,initialDebit,optionsScenarioDate,scenarioPnl} from './options-payoff.js';
 
 const numeric=value=>value===''||value==null?null:Number(value);
@@ -60,7 +61,7 @@ export function chartOptionsPayoff(snapshot,symbol,now=Date.now()){
 }
 
 /** Quote-verified expiration payoff and current bid/ask liquidation P&L. */
-export function chartOptionsPnl(snapshot,symbol,bars,now=Date.now(),maxQuoteAgeMs=120_000){
+export function chartOptionsPnl(snapshot,symbol,bars,now=Date.now(),maxQuoteAgeMs=OPTIONS_QUOTE_MAX_AGE_MS){
   const inputs=positionInputs(snapshot,symbol);
   if(!inputs.legs)return inputs;
   const {legs}=inputs;
@@ -70,9 +71,9 @@ export function chartOptionsPnl(snapshot,symbol,bars,now=Date.now(),maxQuoteAgeM
     const quoteTime=typeof quote?.time==='number'?quote.time:Date.parse(quote?.time);
     if(!leg.symbol||!Number.isFinite(bid)||!Number.isFinite(ask)||bid<0||ask<=0||ask<bid||
       !Number.isFinite(quoteTime))
-      return unavailable('missing-live-quotes','Fresh live bid/ask quotes are required for every option leg.');
+      return unavailable('missing-live-quotes','Recent bid/ask quotes are required for every option leg.');
     if(quoteTime>now+60_000||now-quoteTime>maxQuoteAgeMs)
-      return unavailable('stale-live-quotes','An option quote is older than two minutes. Quotes refresh automatically.');
+      return unavailable('stale-live-quotes','An option quote is outside the 15-minute window. Quotes refresh automatically.');
     quoteTimes.push(quoteTime);
   }
   const debit=positionDebit(inputs);
@@ -89,7 +90,7 @@ export function chartOptionsPnl(snapshot,symbol,bars,now=Date.now(),maxQuoteAgeM
 
   if(!expirations.every(value=>value===expiry))
     return unavailable('mixed-expirations',
-      'Live mark P&L is available, but the expiry overlay needs every leg to share one settlement time. No model prices are substituted.',
+      'Quote-based P&L is available. The expiry overlay requires a single settlement time.',
       {...mark});
   if(expiry<=now)
     return unavailable('expired','The selected option expiration has passed.',{...mark});
