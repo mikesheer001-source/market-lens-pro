@@ -82,7 +82,13 @@ async function initApp(){
   const sharedSettings=({tab,apiBaseUrl,workspaceSections,...rest}={})=>rest;
   const workspaceLayout=readWorkspaceLayout(localStorage);
   let chartTools=readChartWorkspace(localStorage),refreshWorkspaceOverlays=null;
-  let chartOptionsOpen=false;
+  let chartOptionsOpen=false,stopOptionsDockResize;
+  const optionsDockSizeKey='market-lens-options-dock-size-v1';
+  const optionsDockSize={};
+  try{
+    const saved=JSON.parse(localStorage.getItem(optionsDockSizeKey));
+    for(const axis of ['width','height'])if(Number.isFinite(saved?.[axis]))optionsDockSize[axis]=saved[axis];
+  }catch{}
   // Visibility is browser-local, like other chart overlay visibility. Never
   // rewrite shared indicator settings merely to hide a median projection.
   const medianVisibilityKey='market-lens-pro-options-median-visibility-v1';
@@ -783,7 +789,7 @@ async function initApp(){
     hasLiveData()?'ALPACA LIVE · '+String(S.liveFeed||'iex').toUpperCase():'ALPACA · NO DATA';
   const isVisibleSymbol=symbol=>modeSymbol(symbol)&&(S.universeFilter!=='volatility'||VOLATILITY_UNIVERSE.includes(symbol));
   const medianUnmount=[];
-  function destroyCharts(){readChartViewport=null;refreshWorkspaceOverlays=null;syncMedianChart=null;viewMedianDots=null;for(const stop of medianUnmount.splice(0))stop();if(chart){chart.remove();chart=null;}if(equityChart){equityChart.remove();equityChart=null;}if(leaderboardChart){leaderboardChart.remove();leaderboardChart=null;}if(tradeChart){tradeChart.remove();tradeChart=null;}}
+  function destroyCharts(){stopOptionsDockResize?.();stopOptionsDockResize=null;readChartViewport=null;refreshWorkspaceOverlays=null;syncMedianChart=null;viewMedianDots=null;for(const stop of medianUnmount.splice(0))stop();if(chart){chart.remove();chart=null;}if(equityChart){equityChart.remove();equityChart=null;}if(leaderboardChart){leaderboardChart.remove();leaderboardChart=null;}if(tradeChart){tradeChart.remove();tradeChart=null;}}
   function shell(){
     const links=keys=>keys.map(key=>'<button class="nav-btn '+(S.tab===key?'active':'')+'" data-tab="'+key+
       '"'+(S.tab===key?' aria-current="page"':'')+'><span class="nav-icon" aria-hidden="true">'+chartIcon(tabIcons[key])+'</span>'+tabNames[key]+'</button>').join('');
@@ -1682,7 +1688,9 @@ async function initApp(){
       '<div class="chart-readout" id="readout">'+chartReadout(b.at(-1))+'<span id="options-pnl-readout" class="chart-options-pnl-readout" hidden></span></div>'+chartWorkspaceControls()+
       '<div class="chart-options-layout'+(chartOptionsOpen?' has-options-dock':'')+'">'+
       '<div class="chart-stage" id="chart-stage"><div class="chart-area" id="price-chart"'+(!S.chartFullscreen&&S.chartHeight!=null?' style="height:'+S.chartHeight+'px"':'')+'></div>'+
-      chartIndicatorLegend(b)+'</div><aside id="chart-options-dock" aria-label="Chart options builder"'+(chartOptionsOpen?'':' hidden')+'></aside></div>'+
+      chartIndicatorLegend(b)+'</div>'+
+      (chartOptionsOpen?'<div id="chart-options-resize" role="separator" tabindex="0" aria-label="Resize Options Builder" aria-controls="chart-options-dock" title="Drag to resize. Double-click to reset."></div>':'')+
+      '<aside id="chart-options-dock" aria-label="Chart options builder"'+(chartOptionsOpen?'':' hidden')+'></aside></div>'+
       '<div class="chart-ranges" aria-label="Chart range" role="group">'+
       button('1M','range-1m','small')+button('3M','range-3m','small')+button('1Y','range-1y','small')+
       button('All','range-all','small')+button('Fit','range-fit','small')+
@@ -2468,7 +2476,10 @@ async function initApp(){
       if(S.data.has(S.symbol)){
         S.chartRecentSymbols=[S.symbol,...S.chartRecentSymbols.filter(symbol=>symbol!==S.symbol)].slice(0,6);
       }
-      if(chartOptionsOpen)mountOptionsIn($('#chart-options-dock'));
+      if(chartOptionsOpen){
+        mountOptionsIn($('#chart-options-dock'));
+        stopOptionsDockResize=mountOptionsDockResize();
+      }
       mountChartResize();mountPriceChart(viewport);populateChartWorkspaces();
     }
     if(['charts','backtest','optimize'].includes(S.tab)&&intradayTf(S.chart.tf)&&
@@ -2490,6 +2501,77 @@ async function initApp(){
   const colors={background:'#11161c',text:'#aab6c4',grid:'#242d37',up:'#57d8ad',down:'#f1969e',yellow:'#e9bd68',blue:'#91b9ee',indicator:'#dca86a'};
   function newChart(el,height=535,priceScaleWidth=55){
     return createChart(el,{autoSize:true,height,layout:{background:{type:'solid',color:colors.background},textColor:colors.text,fontFamily:'system-ui, sans-serif',fontSize:11,panes:{enableResize:true,separatorColor:'#46534d',separatorHoverColor:'#7a9385'}},grid:{vertLines:{color:colors.grid},horzLines:{color:colors.grid}},crosshair:{mode:0},trackingMode:{exitMode:TrackingModeExitMode.OnNextTap},rightPriceScale:{borderColor:'#304357',visible:true,autoScale:true,minimumWidth:priceScaleWidth},timeScale:{borderColor:'#304357',rightOffset:10,barSpacing:8},handleScale:chartScaleOptions(),handleScroll:{mouseWheel:true,pressedMouseMove:true,horzTouchDrag:true,vertTouchDrag:false}});
+  }
+  function mountOptionsDockResize(){
+    const handle=$('#chart-options-resize'),dock=$('#chart-options-dock');
+    const layout=handle.parentElement;
+    const stacked=matchMedia('(max-width:900px)');
+    const axis=()=>stacked.matches?'height':'width';
+    const bounds=()=>stacked.matches?[112,Math.floor(innerHeight*.7)]:[300,Math.floor(layout.clientWidth*.64)];
+    const apply=(dimension,value)=>layout.style.setProperty('--options-dock-'+dimension,value==null?'':value+'px');
+    const save=()=>{try{localStorage.setItem(optionsDockSizeKey,JSON.stringify(optionsDockSize));}catch{}};
+    for(const dimension of ['width','height'])apply(dimension,optionsDockSize[dimension]);
+    const syncHandle=()=>{
+      const [min,max]=bounds();
+      handle.setAttribute('aria-orientation',stacked.matches?'horizontal':'vertical');
+      handle.setAttribute('aria-valuemin',min);
+      handle.setAttribute('aria-valuemax',Math.max(min,max));
+      handle.setAttribute('aria-valuenow',Math.round(dock.getBoundingClientRect()[axis()]));
+    };
+    const resize=set=> {
+      const dimension=axis(),[min,max]=bounds();
+      optionsDockSize[dimension]=Math.round(Math.max(min,Math.min(max,set)));
+      apply(dimension,optionsDockSize[dimension]);
+    };
+    const resizeFrame=frameLatest(resize);
+    const reset=()=>{
+      const dimension=axis();
+      delete optionsDockSize[dimension];
+      apply(dimension);
+      save();
+    };
+    const observer=new ResizeObserver(syncHandle);
+    observer.observe(layout);
+    observer.observe(dock);
+    syncHandle();
+    let drag;
+    const coordinate=event=>stacked.matches?event.clientY:-event.clientX;
+    handle.addEventListener('pointerdown',event=>{
+      if(!event.isPrimary||event.button!==0||drag)return;
+      const dimension=axis();
+      drag={id:event.pointerId,dimension,start:coordinate(event),
+        size:dock.getBoundingClientRect()[dimension],previous:optionsDockSize[dimension]};
+      handle.setPointerCapture(event.pointerId);
+      handle.classList.add('is-resizing');
+      handle.focus({preventScroll:true});
+      event.preventDefault();
+    });
+    handle.addEventListener('pointermove',event=>{
+      if(drag?.id===event.pointerId&&drag.dimension===axis())
+        resizeFrame(drag.size+coordinate(event)-drag.start);
+    });
+    const finish=event=>{
+      if(drag?.id!==event.pointerId)return;
+      if(event.type==='pointercancel'||drag.dimension!==axis()){
+        resizeFrame.cancel();
+        optionsDockSize[drag.dimension]=drag.previous;
+        apply(drag.dimension,drag.previous);
+      }else resizeFrame.flush();
+      drag=null;
+      handle.classList.remove('is-resizing');
+      save();
+    };
+    for(const type of ['pointerup','pointercancel','lostpointercapture'])handle.addEventListener(type,finish);
+    handle.addEventListener('dblclick',reset);
+    handle.addEventListener('keydown',event=>{
+      const [grow,shrink]=stacked.matches?['ArrowDown','ArrowUp']:['ArrowLeft','ArrowRight'];
+      if(![grow,shrink,'Home'].includes(event.key))return;
+      event.preventDefault();
+      if(event.key==='Home')return reset();
+      resize(dock.getBoundingClientRect()[axis()]+(event.key===grow?32:-32));
+      save();
+    });
+    return ()=>{observer.disconnect();resizeFrame.cancel();};
   }
   function mountChartResize(){
     const handle=$('#chart-resize-handle'), area=$('#price-chart');

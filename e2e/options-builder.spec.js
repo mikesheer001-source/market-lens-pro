@@ -434,3 +434,42 @@ test('the chart dock resolves edited contracts and clears stale or failed live q
   await expect(builder.getByLabel('Leg 1 entry')).toHaveValue('5.5');
   await expect(builder.locator('[data-ob=estimates]')).toContainText('Fresh OPRA bid and ask quotes are required');
 });
+
+for(const mobile of [false,true]){
+  test('keeps dates beside the scenario slider and resizes the '+(mobile?'stacked':'side')+' options dock',async({page})=>{
+    await page.setViewportSize(mobile?{width:390,height:844}:{width:1440,height:900});
+    await page.goto('./');
+    await page.locator((mobile?'.mobile-nav':'.sidebar')+' [data-tab="charts"]').click();
+    const toggle=page.locator('[data-action="chart-options-toggle"]');
+    await toggle.click();
+    const dock=page.getByRole('complementary',{name:'Chart options builder'});
+    const ruler=dock.getByRole('group',{name:'Strike ruler'});
+    await dock.getByRole('button',{name:'+ Buy Call',exact:true}).click();
+    const slider=dock.getByRole('slider',{name:'Scenario date'});
+    const dates=dock.getByRole('group',{name:'Available expirations'});
+    const [strikeBox,sliderBox,dateBox]=await Promise.all([ruler.boundingBox(),slider.boundingBox(),dates.boundingBox()]);
+    expect(sliderBox.x).toBeGreaterThan(strikeBox.x+strikeBox.width);
+    expect(dateBox.x).toBeGreaterThan(sliderBox.x+sliderBox.width);
+    expect(dateBox.y).toBeLessThan(sliderBox.y+sliderBox.height);
+
+    const grip=page.getByRole('separator',{name:'Resize Options Builder'});
+    await expect(grip).toHaveAttribute('aria-orientation',mobile?'horizontal':'vertical');
+    const dimension=mobile?'height':'width';
+    const initial=(await dock.boundingBox())[dimension];
+    const chart=await page.locator('#price-chart').elementHandle();
+    const {x,y,width,height}=await grip.boundingBox();
+    await page.mouse.move(x+width/2,y+height/2);
+    await page.mouse.down();
+    await page.mouse.move(x+width/2-(mobile?0:90),y+height/2+(mobile?90:0),{steps:6});
+    await page.mouse.up();
+    await expect.poll(async()=>(await dock.boundingBox())[dimension]).toBeGreaterThan(initial+65);
+    expect(await chart.evaluate(node=>node.isConnected)).toBe(true);
+    const expanded=(await dock.boundingBox())[dimension];
+    await page.reload();
+    await toggle.click();
+    await expect.poll(async()=>Math.abs((await dock.boundingBox())[dimension]-expanded)).toBeLessThan(2);
+    await grip.focus();
+    await page.keyboard.press('Home');
+    await expect.poll(async()=>Math.abs((await dock.boundingBox())[dimension]-initial)).toBeLessThan(2);
+  });
+}

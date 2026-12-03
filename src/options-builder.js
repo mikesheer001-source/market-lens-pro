@@ -32,6 +32,7 @@ const QUOTE_MAX_AGE = 120_000;
 const quoteUnavailable = 'No fresh live quote';
 const shortPrice = new Intl.NumberFormat('en-US',{maximumFractionDigits:2});
 const expiryFormat = new Intl.DateTimeFormat('en-US',{month:'short',day:'numeric',year:'numeric',timeZone:'UTC'});
+const expiryDayFormat = new Intl.DateTimeFormat('en-US',{month:'short',day:'numeric',timeZone:'UTC'});
 const monthFormat = new Intl.DateTimeFormat('en-US',{month:'short',year:'2-digit',timeZone:'UTC'});
 const clamp = (value,min,max) => Math.max(min,Math.min(max,value));
 const strikeLabel = leg => shortPrice.format(leg.strike)+(leg.type==='call'?'C':'P');
@@ -458,7 +459,7 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
     strip.innerHTML = groups.size ? [...groups.values()].map(dates =>
       '<div class="options-month"><span>'+esc(monthFormat.format(new Date(dates[0]+'T00:00Z')))+'</span><div>'+
       dates.map(date => '<button type="button" data-expiry-day="'+esc(date)+'" aria-label="'+esc(expiryFormat.format(new Date(date+'T00:00Z')))+
-        '" aria-pressed="'+(date===state.expiry)+'">'+esc(docked?expiryFormat.format(new Date(date+'T00:00Z')):Number(date.slice(-2)))+'</button>').join('')+'</div></div>').join('') :
+        '" aria-pressed="'+(date===state.expiry)+'">'+esc(docked?expiryDayFormat.format(new Date(date+'T00:00Z')):Number(date.slice(-2)))+'</button>').join('')+'</div></div>').join('') :
       '<label class="field options-manual-expiry">Expiration date<input data-ob="manual-expiry" type="date" value="'+esc(state.expiry||tradeExpiry()||'')+'"></label>';
     strip.scrollLeft = left;
     strip.scrollTop = top;
@@ -1293,7 +1294,7 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
       Object.keys(PRESETS).map(name=>option(name,name,state.preset===name)).join('')+'</select></label>'+
       '<button type="button" class="btn" data-ob="preset-apply">Apply preset</button></div>'+
       '<details class="options-dock-setup" data-ob="dock-setup"><summary>Ticker &amp; presets</summary></details>'+
-      '<div class="options-expirations"><div class="options-section-title"><h2>Expiration</h2><small data-ob="expiry-mode"></small></div><div class="options-date-strip" data-ob="expiry-strip" role="group" aria-label="Available expirations"></div></div>'+
+      '<div class="options-expirations" data-ob="expirations"><div class="options-section-title"><h2>Expiration</h2><small data-ob="expiry-mode"></small></div><div class="options-date-strip" data-ob="expiry-strip" role="group" aria-label="Available expirations"></div></div>'+
       '<section class="panel options-vertical" aria-label="Vertical spread builder"><div class="panel-header"><div><h2>Vertical spread builder</h2><p class="section-note">Two listed legs · same expiration · equal contract quantity</p></div><button type="button" class="btn small" data-vertical-action="refresh">Refresh live strikes</button></div>'+
       '<div class="panel-body"><div class="options-vertical-settings">'+
       '<label class="field">Expiration<select data-vertical="expiry" id="vertical-expiry" aria-label="Vertical expiration"></select></label>'+
@@ -1321,7 +1322,7 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
       '<div class="options-quick-add buy" role="group" aria-label="Add buy legs"><button type="button" class="btn small" data-quick-type="call" data-quick-side="buy">+ Buy Call</button>'+
       '<button type="button" class="btn small" data-quick-type="put" data-quick-side="buy">+ Buy Put</button></div>'+
       '<div class="options-strike-workspace"><div data-ob="ruler" class="options-ruler" role="group" aria-label="Strike ruler"></div>'+
-      '<div class="options-dock-date" data-ob="dock-date"></div></div>'+
+      '<div class="options-dock-date" data-ob="dock-date"></div><div data-ob="dock-expirations"></div></div>'+
       '<div class="options-quick-add sell" role="group" aria-label="Add sell legs"><button type="button" class="btn small" data-quick-type="call" data-quick-side="sell">+ Sell Call</button>'+
       '<button type="button" class="btn small" data-quick-type="put" data-quick-side="sell">+ Sell Put</button></div></div>'+
       '<div class="panel-body options-payoff">'+
@@ -1416,6 +1417,9 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
     if(field.parentElement!==target)target.prepend(field);
     const toolbar=root.querySelector('.options-toolbar');
     const setup=$('dock-setup');
+    const expirations=$('expirations'),dates=$('dock-expirations');
+    if(docked)dates.append(expirations);
+    else setup.after(expirations);
     if(docked && toolbar.parentElement!==setup)setup.append(toolbar);
     if(!docked && toolbar.parentElement===setup)setup.before(toolbar);
     const orders=$('dock-orders'),buy=root.querySelector('.options-quick-add.buy'),sell=root.querySelector('.options-quick-add.sell');
