@@ -542,8 +542,13 @@ async function initApp(){
   const bars=()=>barsFor(S.symbol,S.chart.tf);
   const historyStart=Date.UTC(2016,0,1);
   const olderHistory=new Map();
+  let sipHistory=null,sipActive=false,sipRequest=null,sipError=null;
+  const sipChartKey=()=>S.mode==='live'&&S.sources.get(S.symbol)==='ALPACA'&&!intradayTf(S.chart.tf)?
+    JSON.stringify([S.apiBaseUrl,S.symbol]):null;
+  const chartSipHistory=()=>sipActive&&sipHistory?.key===sipChartKey()?sipHistory:null;
+  const chartViewKey=()=>S.symbol+'|'+S.chart.tf+(chartSipHistory()?'|sip-history':'');
   function liveChartHistory(){
-    if(S.mode!=='live'||S.sources.get(S.symbol)!=='ALPACA')return null;
+    if(chartSipHistory()||S.mode!=='live'||S.sources.get(S.symbol)!=='ALPACA')return null;
     const intraday=intradayTf(S.chart.tf);
     const raw=intraday?S.intraday.get(intradayKey(S.symbol))?.bars:S.data.get(S.symbol);
     if(!raw?.length)return null;
@@ -554,6 +559,8 @@ async function initApp(){
   }
   let combinedChartHistory;
   function chartBars(){
+    const sip=chartSipHistory();
+    if(sip)return aggregate(sip.bars,S.chart.tf);
     const series=liveChartHistory();
     const older=series&&olderHistory.get(series.key)?.bars;
     if(!older?.length)return bars();
@@ -562,15 +569,81 @@ async function initApp(){
     return aggregate(combinedChartHistory.bars,S.chart.tf);
   }
   function olderHistoryControl(){
+    const sip=chartSipHistory(),key=sipChartKey();
+    if(sip||key&&(sipRequest?.key===key||sipError?.key===key)){
+      const status=sipRequest?.key===key?'Loading SIP history…':sipError?.key===key?sipError.message:
+        'SIP history from '+dateLabel(sip.bars[0].time)+' · 15+ min delay';
+      return '<span role="status">'+esc(status)+'</span>'+button('Live '+String(S.liveFeed).toUpperCase(),'chart-live-history','small');
+    }
     const series=liveChartHistory();
     if(!series)return '';
     const state=olderHistory.get(series.key);
-    if(state?.status==='done')return '<span role="status">Earliest available history loaded</span>';
+    if(state?.status==='done')return '<span role="status">'+esc(String(series.feed).toUpperCase()+' history from '+dateLabel((state.bars[0]??series.raw[0]).time))+'</span>';
     const loading=state?.status==='loading';
     const label=loading?'Loading older bars…':state?.status==='error'?'Retry older bars':'Older bars';
     return '<button type="button" class="btn small" data-action="load-older-chart"'+
       (loading?' disabled':'')+'>'+label+'</button>'+
       (state?.message?'<span role="status">'+esc(state.message)+'</span>':'');
+  }
+  async function fetchChartHistory(base,params,signal){
+    const bars=[];
+    for(let page=0;;page++){
+      const response=await fetch(base+'/api/stocks/bars?'+params,{headers:{Accept:'application/json'},signal});
+      const payload=await response.json().catch(()=>null);
+      if(!response.ok||!Array.isArray(payload?.bars))throw Error(payload?.detail||payload?.error||'Could not load chart history.');
+      if(params.get('feed')==='sip'&&payload.feed!=='sip')throw Error('The provider returned a different feed.');
+      bars.push(...alpacaBars(payload.bars,params.get('timeframe')));
+      if(!payload.next_page_token)return bars;
+      if(page>=3)throw Error('Chart history exceeded the page limit.');
+      params.set('page_token',payload.next_page_token);
+    }
+  }
+  function updateChartHistoryControl(){
+    const control=$('#older-history-control');
+    if(control)control.innerHTML=olderHistoryControl();
+  }
+  function useLiveChartHistory(){
+    sipRequest?.controller.abort();
+    sipRequest=sipError=null;
+    const wasShowingSip=Boolean(chartSipHistory());
+    sipActive=false;
+    if(wasShowingSip)render();else updateChartHistoryControl();
+  }
+  async function showFullChartHistory(){
+    const key=sipChartKey();
+    if(!key)return showRange(0);
+    if(sipRequest?.key===key)return;
+    if(sipHistory?.key===key&&Date.now()-sipHistory.loadedAt<60_000){
+      if(!chartSipHistory()){sipActive=true;sipError=null;render();}
+      showRange(0);
+      return;
+    }
+    sipRequest?.controller.abort();
+    const request={key,controller:new AbortController()};
+    sipRequest=request;sipError=null;
+    updateChartHistoryControl();
+    const base=S.apiBaseUrl.replace(/\/$/,''),symbol=S.symbol;
+    // Leave a one-minute margin for provider clock differences and request boundaries.
+    const end=Date.now()-16*60_000,rows=[];
+    const chunk=8*365*86_400_000;
+    try{
+      for(let start=historyStart;start<end;start+=chunk){
+        const params=new URLSearchParams({symbol,feed:'sip',timeframe:'1Day',limit:'10000',
+          start:new Date(start).toISOString(),end:new Date(Math.min(end,start+chunk-1)).toISOString()});
+        rows.push(...await fetchChartHistory(base,params,request.controller.signal));
+      }
+      const candles=normalizeBars(rows);
+      if(!candles.length)throw Error('Alpaca returned no SIP bars for this symbol.');
+      if(sipRequest!==request||S.tab!=='charts'||sipChartKey()!==key)return;
+      sipHistory={key,bars:candles,loadedAt:Date.now()};
+      sipActive=true;sipRequest=null;
+      render();showRange(0);
+    }catch(error){
+      if(sipRequest===request&&!request.controller.signal.aborted)
+        sipError={key,message:'SIP history unavailable. '+error.message+' Select All to retry.'};
+    }finally{
+      if(sipRequest===request){sipRequest=null;updateChartHistoryControl();}
+    }
   }
   async function loadOlderChart(manual=false){
     const series=liveChartHistory();
@@ -591,17 +664,7 @@ async function initApp(){
     try{
       const params=new URLSearchParams({symbol,feed,timeframe:resolution,
         start:new Date(start).toISOString(),end:new Date(end).toISOString(),limit:'10000'});
-      const pages=[];
-      for(let page=0;;page++){
-        const response=await fetch(base+'/api/stocks/bars?'+params,{headers:{Accept:'application/json'}});
-        const payload=await response.json().catch(()=>null);
-        if(!response.ok||!Array.isArray(payload?.bars))
-          throw Error(payload?.detail||payload?.error||'Could not load older bars.');
-        pages.push(...alpacaBars(payload.bars,params.get('timeframe')));
-        if(!payload.next_page_token)break;
-        if(page>=3)throw Error('Older bars exceeded the page limit.');
-        params.set('page_token',payload.next_page_token);
-      }
+      const pages=await fetchChartHistory(base,params);
       const active=S.tab==='charts'&&liveChartHistory()?.key===key;
       const previous=active&&chart?chartBars():null;
       const range=previous?.length?chart.timeScale().getVisibleLogicalRange():null;
@@ -1607,10 +1670,10 @@ async function initApp(){
     S.lastBacktestSymbol=symbol;preserveChartViewport();runBt();render();
   }
   function chartsView(){
-    const b=chartBars(),source=S.sources.get(S.symbol);
+    const b=chartBars(),source=S.sources.get(S.symbol),sip=chartSipHistory();
     const intro=S.chartFullscreen?'':'<div class="headrow chart-page-heading"><h1>Chart Lab</h1>'+
       button('Backtest this symbol','view-backtest','small')+'</div>';
-    const stale=!S.chartFullscreen&&staleReason(S.symbol)?
+    const stale=!sip&&!S.chartFullscreen&&staleReason(S.symbol)?
       '<div class="info-strip warning" id="chart-stale-warning" role="status">'+
       '<strong>'+esc(S.symbol)+' daily bars lag the observed universe reference '+esc(S.freshness.expected)+'</strong>'+
       staleNote(S.symbol)+'</div>':'';
@@ -1634,7 +1697,7 @@ async function initApp(){
       '<dialog id="chart-symbol-dialog" class="chart-dialog" aria-labelledby="chart-symbol-title"></dialog>'+
       '<dialog id="scan-rules-dialog" class="chart-dialog" aria-labelledby="scan-rules-title"></dialog></div>';
     const footer=S.chartFullscreen?'':'<p class="chart-data">'+esc(S.symbol)+' · '+
-      (source==='ALPACA'?'Alpaca '+esc(String(S.liveFeed).toUpperCase()):source==='IMPORTED'?'Imported':'No data')+
+      (sip?'Alpaca SIP history · 15+ min delay':source==='ALPACA'?'Alpaca '+esc(String(S.liveFeed).toUpperCase()):source==='IMPORTED'?'Imported':'No data')+
       ' · '+b.length+' '+esc(S.chart.tf)+' bars</p>';
     return intro+stale+panel+(S.chartFullscreen?'':'<div id="pine-chart-error" role="alert"></div>')+
       footer+(S.chartFullscreen?'':sourceStrip()+
@@ -2384,6 +2447,9 @@ async function initApp(){
   });
   function render(){
     const viewport=readChartViewport?.();
+    if(sipRequest&&(S.tab!=='charts'||sipChartKey()!==sipRequest.key)){
+      sipRequest.controller.abort();sipRequest=null;
+    }
     clearWorkspaceDrag();
     if(liveScanPending&&(quickScreenerVisible()||S.tab==='charts'||S.tab==='data'))applyPendingLiveScan();
     const keepOptions=S.tab==='options'||S.tab==='charts'&&(chartOptionsOpen||S.workspaceSections.options||mountedWorkspaceKeys.has('options'));
@@ -2477,9 +2543,9 @@ async function initApp(){
     if(S.chart.duplicatePricePane&&!S.chartFullscreen&&S.chartHeight==null)el.style.height='650px';
     chart=newChart(el);
     const timeScale=chart.timeScale(),timeframe=S.chart.tf,intraday=intradayTf(timeframe);
-    const viewKey=S.symbol+'|'+timeframe,savedView=S.chartViews[viewKey];
+    const viewKey=chartViewKey(),savedView=S.chartViews[viewKey],sipView=Boolean(chartSipHistory());
     const prior=previousViewport?.key===viewKey?previousViewport:null;
-    let viewTouched=prior?.touched??false;
+    let viewTouched=prior?.touched??sipView;
     const touchView=()=>{viewTouched=true;};
     el.addEventListener('wheel',touchView,{passive:true});
     el.addEventListener('pointerdown',touchView,{passive:true});
@@ -2801,8 +2867,8 @@ async function initApp(){
         const shift=index-prior.index;
         timeScale.setVisibleLogicalRange({from:prior.logical.from+shift,to:prior.logical.to+shift});
       }else if(prior?.range||savedView?.range){
-        try{timeScale.setVisibleRange(prior?.range??savedView.range);}catch{showRange(180);}
-      }else showRange(180);
+        try{timeScale.setVisibleRange(prior?.range??savedView.range);}catch{showRange(sipView?0:180);}
+      }else showRange(sipView?0:180);
     }
     readChartViewport=()=>{
       const logical=timeScale.getVisibleLogicalRange();
@@ -3618,7 +3684,8 @@ async function initApp(){
     'range-1m':()=>showChartMonths(1),
     'range-3m':()=>showChartMonths(3),
     'range-1y':()=>showChartMonths(12),
-    'range-all':()=>showRange(0),
+    'range-all':()=>void showFullChartHistory(),
+    'chart-live-history':()=>useLiveChartHistory(),
     'load-older-chart':()=>void loadOlderChart(true),
     'range-fit':()=>showRange(180),
     'reset-price-scale':()=>{
@@ -3671,7 +3738,7 @@ async function initApp(){
     'chart-log-toggle':()=>{
       preserveChartViewport();
       S.chart.log=!S.chart.log;
-      const view=S.chartViews[S.symbol+'|'+S.chart.tf];if(view)view.price=null;
+      const view=S.chartViews[chartViewKey()];if(view)view.price=null;
       render();$('[data-action="chart-log-toggle"]')?.focus({preventScroll:true});
     },
     'chart-timeframe':el=>{setTimeframe(el.dataset.timeframe);render();$('[data-timeframe="'+S.chart.tf+'"]')?.focus({preventScroll:true});},

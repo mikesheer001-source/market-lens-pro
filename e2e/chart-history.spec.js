@@ -16,7 +16,7 @@ async function openLiveChart(page){
   await expect(page.locator('.chart-data')).toContainText(daily.length+' D bars');
 }
 
-test('zooming out at the left edge prepends daily candles without affecting the Screener',async ({page})=>{
+test('Older bars prepends live-feed daily candles without affecting the Screener',async ({page})=>{
   let requests=0;
   await page.route('**/api/stocks/bars?**',route=>{
     requests++;
@@ -27,17 +27,60 @@ test('zooming out at the left edge prepends daily candles without affecting the 
     return route.fulfill({json:{bars:[fixture('2021-01-04T05:00:00Z'),...daily.slice(0,1)]}});
   });
   await openLiveChart(page);
-  await page.getByRole('button',{name:'All',exact:true}).click();
   expect(requests).toBe(0);
-  const area=page.locator('#price-chart');
-  await area.scrollIntoViewIfNeeded();
-  const bounds=await area.boundingBox();
-  await page.mouse.move(bounds.x+bounds.width/2,bounds.y+bounds.height/2);
-  await page.mouse.wheel(0,420);
+  await page.getByRole('button',{name:'Older bars',exact:true}).click();
   await expect(page.locator('.chart-data')).toContainText((daily.length+1)+' D bars');
   expect(requests).toBe(1);
   await page.locator('.sidebar [data-tab="screener"]').click();
   await expect(page.locator('tr[data-symbol="SPY"] td').nth(8)).toHaveText(String(daily.length));
+});
+
+test('All loads a single SIP series across daily, weekly and monthly charts and can return to live IEX',async({page})=>{
+  const now=new Date('2026-12-03T16:00:00Z');
+  await page.clock.setFixedTime(now);
+  const requests=[];
+  await page.route('**/api/stocks/bars?**',route=>{
+    const params=new URL(route.request().url()).searchParams;
+    requests.push(params);
+    expect(params.get('symbol')).toBe('SPY');
+    expect(params.get('feed')).toBe('sip');
+    expect(params.get('timeframe')).toBe('1Day');
+    expect(Date.parse(params.get('end'))).toBeLessThanOrEqual(+now-15*60_000);
+    if(params.get('page_token'))return route.fulfill({json:{feed:'sip',bars:[fixture('2020-01-02T05:00:00Z',201)]}});
+    if(params.get('start').startsWith('2016-'))return route.fulfill({json:{feed:'sip',
+      bars:[fixture('2016-01-04T05:00:00Z',101)],next_page_token:'second-page'}});
+    return route.fulfill({json:{feed:'sip',bars:[fixture('2025-01-02T05:00:00Z',301),fixture('2026-12-02T05:00:00Z',739)]}});
+  });
+  await openLiveChart(page);
+  await page.getByRole('button',{name:'All',exact:true}).click();
+  await expect(page.locator('.chart-data')).toHaveText(/Alpaca SIP history.*4 D bars/);
+  await expect(page.locator('#older-history-control')).toContainText('SIP history from 2016-01-04');
+  expect(requests).toHaveLength(3);
+  expect(requests[1].get('page_token')).toBe('second-page');
+  expect(Date.parse(requests[2].get('start'))-Date.parse(requests[0].get('end'))).toBe(1);
+  for(const timeframe of ['W','M']){
+    await page.locator('[data-timeframe="'+timeframe+'"]').click();
+    await expect(page.locator('.chart-data')).toHaveText(new RegExp('Alpaca SIP history.*4 '+timeframe+' bars'));
+  }
+  await page.getByRole('button',{name:'Live IEX',exact:true}).click();
+  await page.locator('[data-timeframe="D"]').click();
+  await expect(page.locator('.chart-data')).toHaveText('SPY · Alpaca IEX · '+daily.length+' D bars');
+  expect(requests).toHaveLength(3);
+});
+
+test('a rejected SIP request leaves the live chart available and All can retry',async({page})=>{
+  let reject=true;
+  await page.route('**/api/stocks/bars?**',route=>{
+    if(reject)return route.fulfill({status:503,json:{error:'Quote provider is busy.'}});
+    return route.fulfill({json:{feed:'sip',bars:[fixture('2025-01-02T05:00:00Z',301)]}});
+  });
+  await openLiveChart(page);
+  await page.getByRole('button',{name:'All',exact:true}).click();
+  await expect(page.locator('#older-history-control')).toContainText('SIP history unavailable');
+  await expect(page.locator('.chart-data')).toHaveText('SPY · Alpaca IEX · '+daily.length+' D bars');
+  reject=false;
+  await page.getByRole('button',{name:'All',exact:true}).click();
+  await expect(page.locator('.chart-data')).toContainText('Alpaca SIP history');
 });
 
 test('older intraday requests follow page tokens and deduplicate bars',async ({page})=>{
