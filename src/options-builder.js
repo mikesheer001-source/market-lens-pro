@@ -1212,7 +1212,7 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
     if (field && state.legs[row]) {
       const leg = state.legs[row];
       const changesContract=['strike','type','expiry','root'].includes(field);
-      if(changesContract&&event.type!=='change')return;
+      if(changesContract&&ownerToken&&event.type!=='change')return;
       if(String(leg[field]??'')===el.value)return;
       if(changesContract&&(leg.symbol||leg.resolveQuote)) {
         leg.entry='';
