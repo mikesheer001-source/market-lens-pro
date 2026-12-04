@@ -693,7 +693,7 @@ tr[data-vol-symbol] td:nth-child(3){min-width:138px}
 .options-dock-marker .options-strike-chip small { flex-basis:100%; }
 .options-dock-marker .options-strike-chip::after { display:none; }
 .options-dock-date { border-inline-start:1px solid var(--border); text-align:center; padding:5px 0; }
-.options-dock-date .field { align-items:center; gap:3px; font-size:10px; }
+.options-dock-date .field { display:grid; grid-template-columns:minmax(0,1fr); justify-items:center; gap:3px; font-size:10px; overflow-wrap:anywhere; }
 .options-dock-date output { white-space:normal; font-size:10px; }
 .options-scenario-endpoint { display:none; }
 .options-dock-date .options-scenario-endpoint { display:block; color:var(--muted); font-size:10px; }
