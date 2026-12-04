@@ -1272,6 +1272,7 @@ async function initApp(){
     }else $('[data-action="chart-exit-fullscreen"]')?.focus({preventScroll:true});
   }
   const chartIcon=path=>'<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+path+'</svg>';
+  const chartResizeGrip=chartIcon('<path d="M7 17 17 7M12 17l5-5"/>');
   const gearIcon=chartIcon('<circle cx="12" cy="12" r="3"/><path d="M9 3h6l.6 3 2.6 1.5 2.8-1 3 5-2.2 2.1v3L24 19l-3 5-2.8-1-2.6 1.5-.6 3H9l-.6-3-2.6-1.5-2.8 1-3-5 2.2-2.4v-3L0 11.5l3-5 2.8 1L8.4 6z" transform="translate(2 0) scale(.83)"/>');
   const closeIcon=chartIcon('<path d="m6 6 12 12M6 18 18 6"/>');
   const dialogHeader=(title,id)=>'<div class="chart-dialog-header"><h2 id="'+id+'">'+esc(title)+'</h2>'+
@@ -1715,9 +1716,7 @@ async function initApp(){
     const panel='<div class="panel '+(S.chartFullscreen?'chart-is-fullscreen':'')+
       '" id="chart-lab-panel" data-fullscreen="'+S.chartFullscreen+'">'+chartControls()+scanReviewControls()+
       '<div class="chart-readout" id="readout"><div id="chart-ohlc-readout">'+chartReadout(b.at(-1))+'</div>'+
-      '<span id="options-pnl-readout" class="chart-options-pnl-readout" hidden></span>'+
-      (chartTools.optionsPnl&&b.length?'<label class="chart-payoff-size">P&amp;L width<input id="chart-payoff-size" type="range" min="50" max="200" step="10" value="'+
-        payoffSize+'" aria-valuetext="'+payoffSize+' percent of default width"></label>':'')+'</div>'+chartWorkspaceControls()+
+      '<span id="options-pnl-readout" class="chart-options-pnl-readout" hidden></span></div>'+chartWorkspaceControls()+
       '<div class="chart-options-layout'+(chartOptionsOpen?' has-options-dock':'')+'">'+
       '<div class="chart-stage" id="chart-stage"><div class="chart-area" id="price-chart"'+(!S.chartFullscreen&&S.chartHeight!=null?' style="height:'+S.chartHeight+'px"':'')+'></div>'+
       chartIndicatorLegend(b)+'</div>'+
@@ -1730,7 +1729,7 @@ async function initApp(){
        '<button type="button" class="btn small chart-log-toggle" data-action="chart-log-toggle" aria-label="Logarithmic price scale" aria-pressed="'+S.chart.log+'">LOG</button>'+
       '<span id="older-history-control">'+olderHistoryControl()+'</span>'+
       '<span class="visually-hidden" id="chart-axis-hint" role="status"></span>'+
-      (!S.chartFullscreen?'<button type="button" id="chart-resize-handle" class="chart-resize-handle" aria-label="Resize chart height" title="Drag up or down to resize chart; double-click to reset">'+chartIcon('<path d="M7 17 17 7M12 17l5-5"/>')+'</button>':'')+'</div>'+
+      (!S.chartFullscreen?'<button type="button" id="chart-resize-handle" class="chart-resize-handle" aria-label="Resize chart height" title="Drag up or down to resize chart; double-click to reset">'+chartResizeGrip+'</button>':'')+'</div>'+
       '<dialog id="chart-workspace-dialog" class="chart-dialog" aria-labelledby="chart-workspace-title"></dialog>'+
       '<dialog id="chart-settings-dialog" class="chart-dialog" aria-labelledby="chart-settings-title"></dialog>'+
        '<dialog id="chart-indicator-dialog" class="chart-dialog" aria-labelledby="chart-dialog-title"></dialog>'+
@@ -2651,6 +2650,79 @@ async function initApp(){
       setHeight(area.getBoundingClientRect().height+(event.key==='ArrowDown'?40:-40));saveSettings();
     });
   }
+  function mountPayoffResize(cell,chartWidth,refresh,reveal){
+    if(!cell)return;
+    const handle=document.createElement('button');
+    handle.type='button';
+    handle.className='chart-resize-handle chart-payoff-resize';
+    handle.hidden=true;
+    handle.title='Drag left or right to resize P&L. Double-click to reset.';
+    handle.innerHTML=chartResizeGrip;
+    handle.setAttribute('role','slider');
+    handle.setAttribute('aria-label','Resize P&L overlay');
+    handle.setAttribute('aria-valuemin','50');
+    handle.setAttribute('aria-valuemax','200');
+    cell.append(handle);
+    let drag=null;
+    const describe=()=>{
+      handle.setAttribute('aria-valuenow',payoffSize);
+      handle.setAttribute('aria-valuetext',payoffSize+' percent of default width');
+    };
+    const resize=value=>{
+      payoffSize=Math.round(Math.max(50,Math.min(200,value)));
+      describe();
+      refresh();
+    };
+    const save=()=>{
+      try{localStorage.setItem(payoffSizeKey,String(payoffSize));}catch{}
+      reveal();
+    };
+    describe();
+    handle.addEventListener('pointerdown',event=>{
+      if(event.button!==0||drag)return;
+      drag={pointer:event.pointerId,x:event.clientX,size:payoffSize,scale:100/payoffBandWidth(chartWidth())};
+      handle.focus({preventScroll:true});
+      handle.setPointerCapture(event.pointerId);
+      handle.classList.add('is-resizing');
+      event.stopPropagation();
+      event.preventDefault();
+    });
+    handle.addEventListener('pointermove',event=>{
+      if(event.pointerId===drag?.pointer)resize(drag.size+(event.clientX-drag.x)*drag.scale);
+    });
+    const finish=event=>{
+      if(event.pointerId!==drag?.pointer)return;
+      const original=drag.size;
+      drag=null;
+      handle.classList.remove('is-resizing');
+      if(event.type==='pointercancel')resize(original);
+      else if(payoffSize!==original)save();
+    };
+    handle.addEventListener('pointerup',finish);
+    handle.addEventListener('pointercancel',finish);
+    handle.addEventListener('lostpointercapture',finish);
+    handle.addEventListener('dblclick',event=>{
+      event.stopPropagation();
+      resize(100);
+      save();
+    });
+    handle.addEventListener('keydown',event=>{
+      const sizes={ArrowLeft:payoffSize-10,ArrowRight:payoffSize+10,Home:50,End:200,Enter:100};
+      if(!Object.hasOwn(sizes,event.key))return;
+      event.preventDefault();
+      resize(sizes[event.key]);
+      save();
+    });
+    return right=>{
+      if(right==null){
+        handle.hidden=!drag;
+        return;
+      }
+      handle.hidden=false;
+      const left=Math.round(right)+'px';
+      if(handle.style.left!==left)handle.style.left=left;
+    };
+  }
   function mountPriceChart(previousViewport){
     const b=chartBars(),el=$('#price-chart');if(!b.length){const state=S.intradayStatus.get(intradayKey(S.symbol));
       el.innerHTML='<div class="empty"><strong>'+ (state?.status==='loading'?'Loading real Alpaca intraday bars':state?.status==='error'?'Live intraday unavailable':'No genuine '+esc(S.chart.tf)+' bars available')+
@@ -2712,11 +2784,6 @@ async function initApp(){
       return left==null||right==null?null:left+(right-left)*fraction;
     };
     const readPayoff=()=>({payoff:activePayoff,spot:latest.close,dateX,size:payoffSize});
-    const payoffViews=[base,duplicateBase].filter(Boolean).map((series,index)=>{
-      const view=optionsPayoffPrimitive(series,readPayoff,timeScale,{labelDate:index===0,intraday});
-      series.attachPrimitive(view);
-      return view;
-    });
     function syncPayoffTimeline(payoff){
       const horizon=payoff?.available?payoff.expiry:null;
       if(horizon!==payoffHorizon){
@@ -2762,15 +2829,15 @@ async function initApp(){
       const extra=Math.ceil((range.from+shift-from)*(width-edge)/edge);
       timeScale.setVisibleLogicalRange({from,to:range.to+shift+extra});
     });
-    const payoffSizeControl=$('#chart-payoff-size');
-    payoffSizeControl?.addEventListener('input',()=>{
-      payoffSize=payoffSizeControl.valueAsNumber;
-      payoffSizeControl.setAttribute('aria-valuetext',payoffSize+' percent of default width');
-      for(const view of payoffViews)view.refresh();
-      revealPayoff();
-    });
-    payoffSizeControl?.addEventListener('change',()=>{
-      try{localStorage.setItem(payoffSizeKey,String(payoffSize));}catch{}
+    const positionPayoffHandle=chartTools.optionsPnl?mountPayoffResize(
+      chart.panes()[0]?.getHTMLElement()?.children[1],()=>timeScale.width(),
+      ()=>{for(const view of payoffViews)view.refresh();},revealPayoff):undefined;
+    const payoffViews=[base,duplicateBase].filter(Boolean).map((series,index)=>{
+      const view=optionsPayoffPrimitive(series,readPayoff,timeScale,{
+        labelDate:index===0,intraday,onResizeCorner:index===0?positionPayoffHandle:undefined
+      });
+      series.attachPrimitive(view);
+      return view;
     });
     const updateOptionsPnlReadout=()=>{
       const node=$('#options-pnl-readout');

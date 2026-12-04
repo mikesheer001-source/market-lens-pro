@@ -46,18 +46,19 @@ function payoffTailEnd(payoff,maxVisiblePrice){
   return high;
 }
 
-export function optionsPayoffPrimitive(series,readPayoff,timeScale,{labelDate=false,intraday=false}={}){
+export function optionsPayoffPrimitive(series,readPayoff,timeScale,{labelDate=false,intraday=false,onResizeCorner}={}){
   let requestUpdate=()=>{};
   const renderer={draw(target){
     const {payoff,spot,dateX,size}=readPayoff();
-    if(!payoff?.available)return;
+    if(!payoff?.available){onResizeCorner?.(null);return;}
     const zero=dateX();
     target.useMediaCoordinateSpace(({context:ctx,mediaSize:{width,height}})=>{
-      if(zero==null||zero<0||zero>=width||width<145||height<85)return;
+      if(zero==null||zero<0||zero>=width||width<145||height<85){onResizeCorner?.(null);return;}
       const left=Math.max(0,zero-8),right=Math.min(width-4,zero+payoffBandWidth(width,size)-21);
       const band=right-left+5;
       const top=38, bottom=height-9;
       const hasRoom=right-zero>=36;
+      onResizeCorner?.(hasRoom?right+3:null);
       ctx.save();
       if(hasRoom){
         ctx.fillStyle='#16221eae';
