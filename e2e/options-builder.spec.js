@@ -144,13 +144,14 @@ test('quick controls group calls and puts and the legs retain their buy and sell
   const axis = builder.locator('.options-strike-axis');
   const buttons=builder.getByRole('group',{name:'Add option legs'}).getByRole('button');
   await expect(buttons).toHaveText(['Buy Call','Sell Call','Buy Put','Sell Put']);
-  const [call,sellCall,put]=await buttons.evaluateAll(items=>
+  const [buyCall,sellCall,buyPut,sellPut]=await buttons.evaluateAll(items=>
     items.map(button=>({accent:getComputedStyle(button).color,background:getComputedStyle(button).backgroundColor,
-      action:button.firstElementChild?getComputedStyle(button.firstElementChild).color:null})));
-  expect(sellCall.background).toBe(call.background);
-  expect(put.background).not.toBe(call.background);
-  expect(sellCall.action).toBe(put.accent);
-  expect(put.action).toBe(call.accent);
+      action:getComputedStyle(button.firstElementChild||button).color})));
+  expect(sellCall).toEqual(buyCall);
+  expect(buyPut).toEqual(sellPut);
+  expect(buyPut.background).not.toBe(buyCall.background);
+  expect(sellCall.action).toBe(sellCall.accent);
+  expect(buyPut.action).toBe(buyPut.accent);
   await buy.click();
   await sell.click();
   const buyMarker = builder.locator('[data-strike-leg="0"]');
