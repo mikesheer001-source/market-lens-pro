@@ -2728,6 +2728,45 @@ async function initApp(){
       if(handle.style.left!==left)handle.style.left=left;
     };
   }
+  function mountPayoffCrosshair(panes,series,timeScale,readPayoff){
+    const labels=series.map((_,index)=>{
+      const cell=panes[index]?.getHTMLElement()?.children[1];
+      if(!cell)return;
+      const label=document.createElement('span');
+      label.className='chart-payoff-crosshair';
+      label.hidden=true;
+      cell.append(label);
+      return label;
+    });
+    let point,paneIndex,logical,visibleLabel;
+    function refresh(){
+      const payoff=readPayoff();
+      const label=labels[paneIndex];
+      const cell=label?.parentElement;
+      const inPane=point&&cell&&point.x>=0&&point.x<cell.clientWidth&&point.y>=0&&point.y<cell.clientHeight;
+      const price=payoff?.available&&inPane?series[paneIndex].coordinateToPrice(point.y):null;
+      const value=Number.isFinite(price)&&price>=0?payoff.pnlAt(price):null;
+      if(!Number.isFinite(value)||visibleLabel!==label){
+        if(visibleLabel)visibleLabel.hidden=true;
+        visibleLabel=null;
+      }
+      if(!Number.isFinite(value))return;
+      const text=(payoff.mode==='expiry'?'Expiry':'Modeled')+' P&L '+signedPayoff(value)+' · '+payoffDateLabel(payoff.date,false);
+      if(label.textContent!==text)label.textContent=text;
+      label.classList.toggle('negative',value<0);
+      label.classList.toggle('positive',value>=0);
+      label.hidden=false;
+      visibleLabel=label;
+      const width=label.offsetWidth,height=label.offsetHeight;
+      const snapped=logical==null?null:timeScale.logicalToCoordinate(logical);
+      const crosshairX=snapped!=null&&snapped>=0&&snapped<cell.clientWidth?snapped:point.x;
+      const x=crosshairX+width+10<=cell.clientWidth?crosshairX+10:Math.max(0,crosshairX-width-10);
+      const y=point.y>=height+8?point.y-height-8:Math.min(point.y+8,cell.clientHeight-height);
+      label.style.left=Math.round(x)+'px';
+      label.style.top=Math.max(0,Math.round(y))+'px';
+    }
+    return {refresh,move(param){({point,paneIndex,logical}=param);refresh();}};
+  }
   function mountPriceChart(previousViewport){
     const b=chartBars(),el=$('#price-chart');if(!b.length){const state=S.intradayStatus.get(intradayKey(S.symbol));
       el.innerHTML='<div class="empty"><strong>'+ (state?.status==='loading'?'Loading real Alpaca intraday bars':state?.status==='error'?'Live intraday unavailable':'No genuine '+esc(S.chart.tf)+' bars available')+
@@ -2837,7 +2876,9 @@ async function initApp(){
     const positionPayoffHandle=chartTools.optionsPnl?mountPayoffResize(
       chart.panes()[0]?.getHTMLElement()?.children[1],()=>timeScale.width(),
       ()=>{for(const view of payoffViews)view.refresh();},revealPayoff):undefined;
-    const payoffViews=[base,duplicateBase].filter(Boolean).map((series,index)=>{
+    const payoffSeries=[base,duplicateBase].filter(Boolean);
+    const payoffCrosshair=chartTools.optionsPnl?mountPayoffCrosshair(chart.panes(),payoffSeries,timeScale,()=>activePayoff):null;
+    const payoffViews=payoffSeries.map((series,index)=>{
       const view=optionsPayoffPrimitive(series,readPayoff,timeScale,{
         labelDate:index===0,intraday,onResizeCorner:index===0?positionPayoffHandle:undefined
       });
@@ -2881,6 +2922,7 @@ async function initApp(){
       if(scenarioKey&&scenarioKey!==lastScenarioKey&&(lastScenarioKey||!viewTouched))revealPayoff();
       lastScenarioKey=scenarioKey;
       for(const view of payoffViews)view.refresh();
+      payoffCrosshair?.refresh();
       const roots=activePayoff?.breakevens??[];
       el.dataset.optionsPnlStatus=activeOptionsPnl?.status??'off';
       el.dataset.optionsPayoffMode=activePayoff?.mode??'off';
@@ -3029,7 +3071,10 @@ async function initApp(){
         if(node&&node.textContent!==next)node.textContent=next;
       }
     });
-    chart.subscribeCrosshairMove(param=>updateReadout((param.time==null?undefined:barIndices.get(stamp(param.time)))??b.length-1));
+    chart.subscribeCrosshairMove(param=>{
+      updateReadout((param.time==null?undefined:barIndices.get(stamp(param.time)))??b.length-1);
+      payoffCrosshair?.move(param);
+    });
     const scale=base.priceScale();
     if(savedView?.price?.from<savedView?.price?.to){
       scale.setAutoScale(false);

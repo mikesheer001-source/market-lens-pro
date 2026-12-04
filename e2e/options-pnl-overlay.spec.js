@@ -125,6 +125,20 @@ test('anchors the sideways payoff to the scenario date and keeps the dot at the 
   await expect(page.locator('#options-pnl-readout')).toContainText('Expiry +$400.00 at $110.00');
   await expect(page.locator('#options-pnl-readout')).toContainText('Indicative Mid P&L $0.00 as of');
 
+  const crosshairPnl=page.locator('#price-chart .chart-payoff-crosshair');
+  const hoverPayoffPrice=async (fraction,nearBottom=false)=>{
+    const box=await crosshairPnl.locator('..').boundingBox();
+    const {y}=await page.evaluate(()=>window.payoffDrawing.dot);
+    await page.mouse.move(box.x+box.width*fraction,box.y+(nearBottom?box.height-5:y));
+  };
+  await hoverPayoffPrice(.8);
+  await expect(crosshairPnl).toHaveText('Expiry P&L +$400.00 · Dec 19');
+  await expect(crosshairPnl).toBeVisible();
+  await hoverPayoffPrice(.4,true);
+  await expect(crosshairPnl).toHaveText('Expiry P&L −$100.00 · Dec 19');
+  await page.locator('.chart-page-heading h1').hover();
+  await expect(crosshairPnl).toBeHidden();
+
   await optionRow(page).getByRole('button',{name:'Open builder'}).click();
   const workspaceBuilder=optionsPanel(page).locator('#options-builder');
   await workspaceBuilder.getByLabel('Leg 1 entry').fill('3.5');
@@ -152,6 +166,8 @@ test('anchors the sideways payoff to the scenario date and keeps the dot at the 
     const {anchor,latestCandleX}=window.payoffDrawing;
     return Math.abs(anchor-latestCandleX);
   })).toBeLessThan(.012);
+  await hoverPayoffPrice(.7);
+  await expect(crosshairPnl).toContainText(/^Modeled P&L .*Nov 27$/);
   const todayAnchor=await page.evaluate(()=>window.payoffDrawing.anchor);
   const readout=page.locator('#options-pnl-readout');
   const todayPnl=(await readout.textContent()).split(' at ')[0];

@@ -839,6 +839,12 @@ tr[data-vol-symbol] td:nth-child(3){min-width:138px}
 }
 .chart-payoff-resize svg { width:13px; height:13px; }
 .chart-payoff-resize[hidden] { display:none; }
+.chart-payoff-crosshair {
+  position:absolute; z-index:3; pointer-events:none; max-width:100%; white-space:nowrap;
+  overflow:hidden; text-overflow:ellipsis; padding:3px 7px; border:1px solid var(--border);
+  border-radius:4px; background:#101715; font-size:11px; font-weight:700;
+  font-variant-numeric:tabular-nums;
+}
 .chart-is-fullscreen .chart-ranges { padding-right:7px; }
 .chart-settings-content{padding:14px;display:grid;gap:12px}
 .chart-settings-content h3{font-size:13px;margin:0}
