@@ -640,6 +640,19 @@ tr[data-vol-symbol] td:nth-child(3){min-width:138px}
   color:var(--green); background:color-mix(in srgb,var(--green) 14%,var(--bg)); border-color:var(--green);
 }
 .options-ruler-head { display:grid; gap:3px; margin:12px 0 9px; }
+.options-strike-heading { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:4px 8px; }
+.options-strike-bar-mode { display:inline-flex; align-items:center; gap:5px; color:var(--muted); font-size:11px; }
+.options-strike-bar-mode select { border:1px solid var(--border); border-radius:5px; background:var(--bg); color:var(--text); padding:3px 4px; font:inherit; }
+.options-strike-bar-legend { grid-column:1 / -1; min-width:0; text-align:center; color:var(--muted); font-size:11px; }
+.options-strike-bar-legend .options-strike-call { color:var(--green); margin-inline-end:9px; }
+.options-strike-bar-legend .options-strike-put { color:var(--red); }
+.options-strike-bars { display:none; position:absolute; inset:0; width:100%; height:100%; pointer-events:none; }
+.options-strike-bars[data-active] { display:block; }
+.options-strike-bars rect { opacity:.52; }
+.options-strike-bars .options-strike-call { fill:var(--green); }
+.options-strike-bars .options-strike-put { fill:var(--red); }
+.options-strike-axis:has(.options-strike-bars[data-active]) { height:58px; }
+.options-strike-axis .options-strike-bars { top:22px; height:34px; }
 .options-ruler-head p { margin:3px 0 0; color:var(--muted); font-size:12px; }
 .options-ruler { padding:5px 0; min-width:0; }
 .options-dock-date,.options-dock-hint,.options-dock-setup,[data-ob=dock-expirations] { display:none; }

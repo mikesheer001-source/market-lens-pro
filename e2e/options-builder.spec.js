@@ -618,6 +618,55 @@ test('zoom spaces fixed price ticks and loads farther strikes for the dock grabb
   for(const i of [1,2])await expect(dock.getByLabel('Leg '+i+' strike',{exact:true})).toHaveValue('80');
 });
 
+test('shows call and put strike bars for the selected expiry in both builder layouts',async({page})=>{
+  const expiries=[21,42].map(days=>new Date(Date.now()+days*86_400_000).toISOString().slice(0,10));
+  const time=new Date().toISOString(),old=new Date(Date.now()-61*60_000).toISOString();
+  const rows=expiries.flatMap((expiry,i)=>[
+    {type:'call',strike:100,openInterest:200+800*i,quote:{bid:2,ask:3,bidSize:8,askSize:5,time}},
+    {type:'put',strike:100,openInterest:100,quote:{bid:2,ask:3,bidSize:4,askSize:9,time:old}},
+    {type:'call',strike:105,openInterest:null,quote:{bid:2,ask:3,time}}
+  ].map(row=>({...row,root:'SPY',expiry,multiplier:100,symbol:'SPY'+expiry+row.type+row.strike})));
+  await page.route('**/api/options/**',route=>{
+    const url=new URL(route.request().url());
+    if(url.pathname.endsWith('/device'))return route.fulfill({status:204});
+    if(url.pathname.endsWith('/expirations'))return route.fulfill({json:{
+      feed:'indicative',expirations:expiries,underlying:{value:100,time,feed:'IEX'}
+    }});
+    if(url.pathname.endsWith('/chain'))return route.fulfill({json:{
+      feed:'indicative',contracts:rows.filter(row=>row.expiry===url.searchParams.get('expiry'))
+    }});
+    return route.fulfill({json:{feed:'indicative',quotes:Object.fromEntries(rows.map(row=>[row.symbol,row.quote]))}});
+  });
+  await page.goto('./#options-setup='+'b'.repeat(64));
+  const builder=page.locator('#options-builder');
+  const bars=builder.locator('[data-ob=strike-bars]');
+  const call=bars.locator('rect.options-strike-call');
+  const put=bars.locator('rect.options-strike-put');
+  await expect(bars).toBeVisible();
+  await expect(call).toHaveAttribute('data-activity-count','200');
+  await expect(put).toHaveAttribute('data-activity-count','100');
+  expect(Number(await call.getAttribute('height'))).toBeGreaterThan(Number(await put.getAttribute('height')));
+
+  await page.locator('.sidebar [data-tab="charts"]').click();
+  await page.locator('[data-action="chart-options-toggle"]').click();
+  await expect(bars).toHaveAccessibleName(/Calls left, puts right/);
+  const dock=page.locator('#chart-options-dock');
+  await dock.locator('[data-expiry-day="'+expiries[1]+'"]').click();
+  await expect(call).toHaveAttribute('data-activity-count','1000');
+  await expect(put).toHaveAttribute('data-activity-count','100');
+  expect(Number(await call.getAttribute('width'))).toBeGreaterThan(Number(await put.getAttribute('width')));
+  const tick=dock.locator('[data-strike-tick="100"]');
+  const markBox=await call.boundingBox(),tickBox=await tick.boundingBox();
+  expect(Math.abs(markBox.y+markBox.height/2-tickBox.y-tickBox.height/2)).toBeLessThan(1);
+  await expect(bars).toHaveCSS('pointer-events','none');
+  const mode=dock.getByRole('combobox',{name:'Strike bars'});
+  await mode.selectOption('depth');
+  await expect(call).toHaveAttribute('data-activity-count','5');
+  await expect(put).toHaveCount(0);
+  await mode.selectOption('off');
+  await expect(bars).toBeHidden();
+});
+
 test('Mid, Last and Market use the selected quotes while preserving a manually entered premium',async({page})=>{
   const expiry=new Date(Date.now()+21*86_400_000).toISOString().slice(0,10);
   const time=new Date().toISOString(),tradeTime=new Date(Date.now()-25*60_000).toISOString();
