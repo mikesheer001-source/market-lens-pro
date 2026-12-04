@@ -619,11 +619,16 @@ for(const mobile of [false,true]){
     expect(await chart.evaluate(node=>node.isConnected)).toBe(true);
     const expanded=(await dock.boundingBox())[dimension];
     await page.reload();
-    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-expanded','true');
+    await expect(dock).toBeVisible();
     await expect.poll(async()=>Math.abs((await dock.boundingBox())[dimension]-expanded)).toBeLessThan(2);
     await grip.focus();
     await page.keyboard.press('Home');
     await expect.poll(async()=>Math.abs((await dock.boundingBox())[dimension]-initial)).toBeLessThan(2);
+    await toggle.click();
+    await page.reload();
+    await expect(toggle).toHaveAttribute('aria-expanded','false');
+    await expect(dock).toBeHidden();
   });
 }
 

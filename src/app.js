@@ -86,7 +86,9 @@ async function initApp(){
   let sidebarCollapsed=false;
   try{sidebarCollapsed=localStorage.getItem(sidebarKey)==='1';}catch{}
   let chartTools=readChartWorkspace(localStorage),refreshWorkspaceOverlays=null;
+  const optionsDockOpenKey='market-lens-options-dock-open-v1';
   let chartOptionsOpen=false,stopOptionsDockResize;
+  try{chartOptionsOpen=localStorage.getItem(optionsDockOpenKey)==='1';}catch{}
   const payoffSizeKey='market-lens-options-payoff-width-v1';
   let payoffSize=100;
   try{
@@ -3908,6 +3910,7 @@ async function initApp(){
     'chart-options-toggle':()=>{
       preserveChartViewport();
       chartOptionsOpen=!chartOptionsOpen;
+      try{localStorage.setItem(optionsDockOpenKey,chartOptionsOpen?'1':'0');}catch{}
       if(chartOptionsOpen){
         chartTools={...chartTools,optionsPnl:true};
         writeChartWorkspace(localStorage,chartTools);
