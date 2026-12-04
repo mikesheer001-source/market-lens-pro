@@ -1,12 +1,15 @@
 const PROFIT = '#49d79d';
 const LOSS = '#f08b82';
+const PROFIT_FILL = '#267659';
+const LOSS_FILL = '#9b4848';
 const MONEY = new Intl.NumberFormat('en-US',{style:'currency',currency:'USD',maximumFractionDigits:2});
 const SCALE_MONEY = new Intl.NumberFormat('en-US',{style:'currency',currency:'USD',notation:'compact',maximumFractionDigits:1});
 const DATE_LABEL = new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',month:'short',day:'numeric'});
 const TIME_LABEL = new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',month:'short',day:'numeric',
   hour:'numeric',minute:'2-digit',timeZoneName:'short'});
 export const signedPayoff = value => (value>0?'+':value<0?'−':'')+MONEY.format(Math.abs(value));
-export const payoffBandWidth = width => Math.min(210,Math.max(94,width*.21));
+export const payoffBandWidth = (width,size=100) =>
+  Math.min(width*.6,Math.max(64,Math.min(210,Math.max(94,width*.21))*size/100));
 export const payoffDateLabel = (date,intraday) => (intraday?TIME_LABEL:DATE_LABEL).format(date);
 
 const chartTimeMs = time => typeof time==='number'?time*1000:Date.parse(time+'T00:00:00Z');
@@ -46,12 +49,12 @@ function payoffTailEnd(payoff,maxVisiblePrice){
 export function optionsPayoffPrimitive(series,readPayoff,timeScale,{labelDate=false,intraday=false}={}){
   let requestUpdate=()=>{};
   const renderer={draw(target){
-    const {payoff,spot,dateX}=readPayoff();
+    const {payoff,spot,dateX,size}=readPayoff();
     if(!payoff?.available)return;
     const zero=dateX();
     target.useMediaCoordinateSpace(({context:ctx,mediaSize:{width,height}})=>{
       if(zero==null||zero<0||zero>=width||width<145||height<85)return;
-      const left=Math.max(0,zero-8),right=Math.min(width-4,zero+payoffBandWidth(width)-21);
+      const left=Math.max(0,zero-8),right=Math.min(width-4,zero+payoffBandWidth(width,size)-21);
       const band=right-left+5;
       const top=38, bottom=height-9;
       const hasRoom=right-zero>=36;
@@ -96,16 +99,31 @@ export function optionsPayoffPrimitive(series,readPayoff,timeScale,{labelDate=fa
 
       ctx.lineWidth=2.5;
       ctx.lineJoin='round';
-      for(const [negative,color] of [[false,PROFIT],[true,LOSS]]){
-        ctx.beginPath();
-        ctx.strokeStyle=color;
+      for(const [negative,color,fill] of [[false,PROFIT,PROFIT_FILL],[true,LOSS,LOSS_FILL]]){
+        const segments=[];
         for(let i=1;i<rows.length;i++){
           const a=rows[i-1],b=rows[i];
           const aMatches=(a.pnl<0)===negative,bMatches=(b.pnl<0)===negative;
           if(!aMatches&&!bMatches||a.pnl===0&&b.pnl===0)continue;
           const cross=aMatches===bMatches?0:a.y+(b.y-a.y)*a.pnl/(a.pnl-b.pnl);
-          ctx.moveTo(aMatches?x(a.pnl):zero,aMatches?a.y:cross);
-          ctx.lineTo(bMatches?x(b.pnl):zero,bMatches?b.y:cross);
+          segments.push([aMatches?x(a.pnl):zero,aMatches?a.y:cross,bMatches?x(b.pnl):zero,bMatches?b.y:cross]);
+        }
+        if(!segments.length)continue;
+        ctx.fillStyle=fill;
+        ctx.beginPath();
+        for(const [ax,ay,bx,by] of segments){
+          ctx.moveTo(zero,ay);
+          ctx.lineTo(ax,ay);
+          ctx.lineTo(bx,by);
+          ctx.lineTo(zero,by);
+          ctx.closePath();
+        }
+        ctx.fill();
+        ctx.strokeStyle=color;
+        ctx.beginPath();
+        for(const [ax,ay,bx,by] of segments){
+          ctx.moveTo(ax,ay);
+          ctx.lineTo(bx,by);
         }
         ctx.stroke();
       }

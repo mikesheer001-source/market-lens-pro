@@ -910,6 +910,11 @@ tr[data-vol-symbol] td:nth-child(3){min-width:138px}
 
 
 /* Latest-price scenario payoff and the quote-verified live mark. */
+#chart-ohlc-readout { display:contents; }
+.chart-payoff-size {
+  display:inline-flex; align-items:center; gap:6px; white-space:nowrap;
+}
+.chart-payoff-size input { width:clamp(68px,9vw,110px); margin:0; accent-color:var(--green); }
 .chart-options-pnl-readout {
   margin-inline-start:auto;
   padding:3px 7px;

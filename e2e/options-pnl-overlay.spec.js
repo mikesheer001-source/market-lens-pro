@@ -17,10 +17,11 @@ test('anchors the sideways payoff to the scenario date and keeps the dot at the 
   await page.clock.setFixedTime(now);
   await page.addInitScript(()=>{
     const proto=CanvasRenderingContext2D.prototype;
-    const begin=proto.beginPath,line=proto.lineTo,stroke=proto.stroke,arc=proto.arc,label=proto.fillText,rect=proto.fillRect;
+    const begin=proto.beginPath,line=proto.lineTo,stroke=proto.stroke,fill=proto.fill,arc=proto.arc,label=proto.fillText,rect=proto.fillRect;
     const paths=new WeakMap();
     const colors=['#49d79d','#f08b82'];
-    window.payoffDrawing={colors:{},dot:null,anchor:null,dates:{}};
+    const fillColors=['#267659','#9b4848'];
+    window.payoffDrawing={colors:{},fills:{},dot:null,anchor:null,dates:{}};
     proto.fillRect=function(x,y,w,h){
       if(['#57d8ad','#f1969e'].includes(this.fillStyle)&&this.canvas.closest('#price-chart'))
         window.payoffDrawing.latestCandleX=(x+w/2)/this.canvas.width;
@@ -29,8 +30,14 @@ test('anchors the sideways payoff to the scenario date and keeps the dot at the 
     proto.beginPath=function(){paths.set(this,[]);return begin.call(this);};
     proto.lineTo=function(x,y){
       const path=paths.get(this);
-      if(path&&(colors.includes(this.strokeStyle)||this.strokeStyle==='#547164'))path.push(x);
+      if(path&&(colors.includes(this.strokeStyle)||this.strokeStyle==='#547164'||fillColors.includes(this.fillStyle)))path.push(x);
       return line.call(this,x,y);
+    };
+    proto.fill=function(...args){
+      const path=paths.get(this);
+      if(path?.length&&fillColors.includes(this.fillStyle)&&this.canvas.closest('#price-chart'))
+        window.payoffDrawing.fills[this.fillStyle]=Math.max(...path)-Math.min(...path);
+      return fill.apply(this,args);
     };
     proto.stroke=function(...args){
       const path=paths.get(this),width=this.canvas.clientWidth;
@@ -111,6 +118,10 @@ test('anchors the sideways payoff to the scenario date and keeps the dot at the 
     const {anchor,colors,dot}=window.payoffDrawing;
     return anchor>0&&anchor<1&&colors['#49d79d']>=anchor&&colors['#f08b82']>=anchor&&dot?.x>=anchor;
   })).toBe(true);
+  await expect.poll(()=>page.evaluate(()=>{
+    const {fills}=window.payoffDrawing;
+    return fills['#267659']>0&&fills['#9b4848']>0;
+  })).toBe(true);
   await expect(page.locator('#options-pnl-readout')).toContainText('Expiry +$400.00 at $110.00');
   await expect(page.locator('#options-pnl-readout')).toContainText('Indicative Mid P&L $0.00 as of');
 
@@ -171,9 +182,20 @@ test('anchors the sideways payoff to the scenario date and keeps the dot at the 
   await dockBuilder.getByLabel('Leg 2 entry').fill('1.5');
   await expect(page.locator('#price-chart')).toHaveAttribute('data-options-payoff-date',unquotedExpiry);
   await expect.poll(()=>dateAligned('Dec 26')).toBe(true);
+  const width=page.getByRole('slider',{name:'P&L width'});
+  await width.press('Home');
+  const profitWidth=()=>page.evaluate(()=>window.payoffDrawing.fills['#267659']);
+  await expect.poll(profitWidth).toBeLessThan(100);
+  const narrow=await profitWidth();
+  await width.press('End');
+  await expect(width).toHaveAttribute('aria-valuetext','200 percent of default width');
+  await expect.poll(profitWidth).toBeGreaterThan(narrow+50);
   await configure(page,{optionsPnl:false});
   await expect(page.locator('#price-chart')).toHaveAttribute('data-options-pnl-status','off');
   await expect(page.locator('#price-chart')).toHaveAttribute('data-options-payoff-mode','off');
   await expect(page.locator('#options-pnl-readout')).toBeHidden();
+  await expect(width).toBeHidden();
+  await configure(page,{optionsPnl:true});
+  await expect(width).toHaveValue('200');
   expect(errors).toEqual([]);
 });

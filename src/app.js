@@ -87,6 +87,12 @@ async function initApp(){
   try{sidebarCollapsed=localStorage.getItem(sidebarKey)==='1';}catch{}
   let chartTools=readChartWorkspace(localStorage),refreshWorkspaceOverlays=null;
   let chartOptionsOpen=false,stopOptionsDockResize;
+  const payoffSizeKey='market-lens-options-payoff-width-v1';
+  let payoffSize=100;
+  try{
+    const saved=Number(localStorage.getItem(payoffSizeKey));
+    if(saved>=50&&saved<=200)payoffSize=saved;
+  }catch{}
   const optionsDockSizeKey='market-lens-options-dock-size-v1';
   const optionsDockSize={};
   try{
@@ -1708,7 +1714,10 @@ async function initApp(){
       staleNote(S.symbol)+'</div>':'';
     const panel='<div class="panel '+(S.chartFullscreen?'chart-is-fullscreen':'')+
       '" id="chart-lab-panel" data-fullscreen="'+S.chartFullscreen+'">'+chartControls()+scanReviewControls()+
-      '<div class="chart-readout" id="readout">'+chartReadout(b.at(-1))+'<span id="options-pnl-readout" class="chart-options-pnl-readout" hidden></span></div>'+chartWorkspaceControls()+
+      '<div class="chart-readout" id="readout"><div id="chart-ohlc-readout">'+chartReadout(b.at(-1))+'</div>'+
+      '<span id="options-pnl-readout" class="chart-options-pnl-readout" hidden></span>'+
+      (chartTools.optionsPnl&&b.length?'<label class="chart-payoff-size">P&amp;L width<input id="chart-payoff-size" type="range" min="50" max="200" step="10" value="'+
+        payoffSize+'" aria-valuetext="'+payoffSize+' percent of default width"></label>':'')+'</div>'+chartWorkspaceControls()+
       '<div class="chart-options-layout'+(chartOptionsOpen?' has-options-dock':'')+'">'+
       '<div class="chart-stage" id="chart-stage"><div class="chart-area" id="price-chart"'+(!S.chartFullscreen&&S.chartHeight!=null?' style="height:'+S.chartHeight+'px"':'')+'></div>'+
       chartIndicatorLegend(b)+'</div>'+
@@ -2702,7 +2711,7 @@ async function initApp(){
       const left=timeScale.timeToCoordinate(start),right=timeScale.timeToCoordinate(end);
       return left==null||right==null?null:left+(right-left)*fraction;
     };
-    const readPayoff=()=>({payoff:activePayoff,spot:latest.close,dateX});
+    const readPayoff=()=>({payoff:activePayoff,spot:latest.close,dateX,size:payoffSize});
     const payoffViews=[base,duplicateBase].filter(Boolean).map((series,index)=>{
       const view=optionsPayoffPrimitive(series,readPayoff,timeScale,{labelDate:index===0,intraday});
       series.attachPrimitive(view);
@@ -2738,7 +2747,7 @@ async function initApp(){
     const revealPayoff=frameLatest(()=>{
       if(!el.isConnected||!activePayoff?.available)return;
       const x=dateX(),range=timeScale.getVisibleLogicalRange(),width=timeScale.width();
-      const edge=width-payoffBandWidth(width)-5;
+      const edge=width-payoffBandWidth(width,payoffSize)-5;
       if(x==null||!range||edge<=12||x>=12&&x<=edge)return;
       const barsPerPixel=(range.to-range.from+1)/width;
       if(x<12){
@@ -2752,6 +2761,16 @@ async function initApp(){
       // When expanding the view to keep candles visible, reserve the same pixel width for the curve.
       const extra=Math.ceil((range.from+shift-from)*(width-edge)/edge);
       timeScale.setVisibleLogicalRange({from,to:range.to+shift+extra});
+    });
+    const payoffSizeControl=$('#chart-payoff-size');
+    payoffSizeControl?.addEventListener('input',()=>{
+      payoffSize=payoffSizeControl.valueAsNumber;
+      payoffSizeControl.setAttribute('aria-valuetext',payoffSize+' percent of default width');
+      for(const view of payoffViews)view.refresh();
+      revealPayoff();
+    });
+    payoffSizeControl?.addEventListener('change',()=>{
+      try{localStorage.setItem(payoffSizeKey,String(payoffSize));}catch{}
     });
     const updateOptionsPnlReadout=()=>{
       const node=$('#options-pnl-readout');
@@ -2926,13 +2945,12 @@ async function initApp(){
 
     chart.subscribeClick(param=>{if(!S.drawLine||!param.point)return;const target=param.paneIndex===1&&duplicateBase?duplicateBase:base;const p=target.coordinateToPrice(param.point.y);if(p==null||!Number.isFinite(p))return;const price=Number(p.toFixed(4));(S.chart.lines[S.symbol]??=[]).push(price);addPriceLine({price,color:'#e4b766',lineWidth:1,lineStyle:2,axisLabelVisible:true,title:'Level'});S.drawLine=false;saveSettings();notice('Added horizontal price level at '+format(price,4));});
     const barIndices=new Map(b.map((bar,index)=>[stamp(bar.time),index]));
-    const readout=$('#readout');
+    const readout=$('#chart-ohlc-readout');
     const indicatorTypes=new Map(instances.map(item=>[item.id,item.type]));
     const updateReadout=frameLatest(index=>{
       if(!el.isConnected||index===displayedIndex)return;
       displayedIndex=index;
-      readout.innerHTML=chartReadout(b[index])+'<span id="options-pnl-readout" class="chart-options-pnl-readout" hidden></span>';
-      updateOptionsPnlReadout();
+      readout.innerHTML=chartReadout(b[index]);
       for(const [key,series] of indicatorData){
         const [value,...details]=series.map(values=>values[index]);
         const node=valuesByIndicator.get(key),next=indicatorValue(indicatorTypes.get(key)??key,value,details);

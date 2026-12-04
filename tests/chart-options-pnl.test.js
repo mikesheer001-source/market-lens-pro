@@ -148,7 +148,7 @@ test('shortens unbounded payoff tails and draws a continuation arrow in the payo
   const arrows=payoff=>{
     const strokes=[];
     const context={
-      save(){},restore(){},fillText(){},fillRect(){},measureText(){return {width:12};},
+      save(){},restore(){},fillText(){},fillRect(){},fill(){},closePath(){},measureText(){return {width:12};},
       beginPath(){this.path=[];},moveTo(x,y){this.path.push([x,y]);},lineTo(x,y){this.path.push([x,y]);},
       stroke(){strokes.push({width:this.lineWidth,color:this.strokeStyle,path:this.path});}
     };
