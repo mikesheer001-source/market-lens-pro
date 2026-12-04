@@ -1399,6 +1399,7 @@ async function initApp(){
     if(S.tab==='charts')S.chartRecentFrames=[value,...S.chartRecentFrames.filter(tf=>tf!==value)].slice(0,3);
   }
   const chartFrameScale=()=>selectedFrames(S.chart.sliderFrames,S.chart.tf);
+  const frameProgress=(index,max)=>100*index/Math.max(1,max)+'%';
   const chartStyles=[['candles','Candles'],['bars','Bars'],['line','Line'],['area','Area']];
   function openChartSettings(){
     const dialog=$('#chart-settings-dialog');
@@ -1415,21 +1416,23 @@ async function initApp(){
     const index=Math.max(0,frames.findIndex(([id])=>id===S.chart.tf));
     const shortcuts=frames.map(([id,label])=>
       '<button type="button" data-action="chart-timeframe" data-timeframe="'+id+'" aria-pressed="'+(id===S.chart.tf)+'">'+label+'</button>').join('');
-    const frameScale='<div class="chart-frame-scale"><div class="chart-timeframes" style="--frame-count:'+frames.length+'" role="group" aria-label="Timeframe shortcuts">'+shortcuts+'</div>'+
-      '<input type="range" min="0" max="'+(frames.length-1)+'" step="1" value="'+index+'" data-chart-frame-scale aria-label="Timeframe scale" aria-valuetext="'+frames[index][1]+'"></div>';
+    const frameScale='<div class="chart-frame-scale" style="--frame-count:'+frames.length+'">'+
+      '<div class="chart-timeframes" role="group" aria-label="Timeframe shortcuts">'+shortcuts+'</div>'+
+      '<input type="range" min="0" max="'+(frames.length-1)+'" step="1" value="'+index+'" style="--frame-progress:'+
+      frameProgress(index,frames.length-1)+'" data-chart-frame-scale aria-label="Timeframe scale" aria-valuetext="'+frames[index][1]+'"></div>';
     const fullscreenLabel=S.chartFullscreen?'Exit fullscreen':'Fullscreen';
     const fullscreenIcon=S.chartFullscreen?
       chartIcon('<path d="M4 9h5V4m6 0v5h5m0 6h-5v5m-6 0v-5H4"/>'):
       chartIcon('<path d="M9 4H4v5m11-5h5v5m0 6v5h-5m-6 0H4v-5"/>');
-    return '<div class="chart-toolbar"><div class="chart-toolbar-symbol">'+
-      '<div class="chart-symbol-actions">'+
+    return '<div class="chart-toolbar">'+
       '<button type="button" class="chart-ticker" data-action="chart-symbol-picker" data-symbol="'+esc(S.symbol)+
       '" aria-label="Change symbol, '+esc(S.symbol)+'" aria-haspopup="dialog"><span class="chart-ticker-name">'+esc(S.symbol)+'</span>'+
-      chartIcon('<path d="m6 9 6 6 6-6"/>')+'</button>'+
-      '<button type="button" class="btn small chart-options-toggle" data-action="chart-options-toggle" aria-controls="chart-options-dock" aria-expanded="'+chartOptionsOpen+'">Options Builder</button></div></div>'+
-      '<div class="chart-toolbar-controls">'+frameScale+
+      chartIcon('<path d="m6 9 6 6 6-6"/>')+'</button>'+frameScale+
       '<div class="chart-toolbar-actions">'+
-      '<button type="button" class="chart-add-indicator" data-action="indicator-picker" aria-haspopup="dialog"><span aria-hidden="true">+</span> New indicator</button>'+
+      '<button type="button" class="chart-add-indicator" data-action="indicator-picker" aria-haspopup="dialog" aria-label="New indicator" title="New indicator">'+
+      '<span class="chart-add-icon" aria-hidden="true">+</span> Indicator</button>'+
+      '<button type="button" class="chart-options-toggle" data-action="chart-options-toggle" aria-label="Options Builder" title="Options Builder" '+
+      'aria-controls="chart-options-dock" aria-expanded="'+chartOptionsOpen+'">Options<span class="chart-options-full-label"> Builder</span></button>'+
       '<button type="button" data-action="reset-price-scale" title="Reset price scale" aria-label="Reset price scale">Auto</button>'+
       '<button type="button" class="chart-icon" data-action="'+(S.chartFullscreen?'chart-exit-fullscreen':'chart-fullscreen')+
       '" aria-label="'+fullscreenLabel+'" title="'+fullscreenLabel+'">'+fullscreenIcon+'</button>'+
@@ -1443,7 +1446,7 @@ async function initApp(){
       button('Workspace tools & overlays','chart-workspace-tools','small')+
       button('Clear price levels','clear-lines','small')+button('Export PNG','chart-png','small')+
       button('Backtest this symbol','view-backtest','small chart-mobile-backtest')+'</div></details>'+
-      '<button type="button" class="chart-icon" data-action="chart-settings" aria-label="Chart settings" title="Chart settings" aria-haspopup="dialog">'+chartIcon('<path d="M12 3v2m0 14v2M3 12h2m14 0h2M5.6 5.6l1.4 1.4m10 10 1.4 1.4M18.4 5.6 17 7M7 17l-1.4 1.4"/><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2.5"/>')+'</button></div></div></div>';
+      '<button type="button" class="chart-icon" data-action="chart-settings" aria-label="Chart settings" title="Chart settings" aria-haspopup="dialog">'+chartIcon('<path d="M12 3v2m0 14v2M3 12h2m14 0h2M5.6 5.6l1.4 1.4m10 10 1.4 1.4M18.4 5.6 17 7M7 17l-1.4 1.4"/><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2.5"/>')+'</button></div></div>';
   }
   const optionsMedianCache = new Map();
   const refreshOptionsMedian=new Map(),medianStatuses=new Map();
@@ -4072,6 +4075,7 @@ async function initApp(){
     const frame=chartFrameScale()[Number(el.value)];
     if(!frame)return;
     el.setAttribute('aria-valuetext',frame[1]);
+    el.style.setProperty('--frame-progress',frameProgress(Number(el.value),Number(el.max)));
     for(const control of el.closest('.chart-frame-scale').querySelectorAll('[data-timeframe]'))
       control.setAttribute('aria-pressed',String(control.dataset.timeframe===frame[0]));
   });

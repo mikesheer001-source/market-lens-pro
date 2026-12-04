@@ -4,32 +4,38 @@ async function assertHeader(page){
   const header=page.locator('#chart-lab-panel .chart-toolbar');
   const ticker=header.locator('.chart-ticker');
   const name=ticker.locator('.chart-ticker-name');
-  const controls=header.locator('.chart-toolbar-controls');
-  const actions=controls.locator('.chart-toolbar-actions');
-  const frames=controls.locator('.chart-frame-scale');
+  const actions=header.locator('.chart-toolbar-actions');
+  const frames=header.locator('.chart-frame-scale');
   await expect(ticker).toBeVisible();
   await expect(name).toHaveText(await ticker.getAttribute('data-symbol'));
   await expect(frames.getByRole('slider',{name:'Timeframe scale'})).toBeVisible();
-  for(const label of ['New indicator','Reset price scale','Chart settings'])
+  for(const label of ['New indicator','Options Builder','Reset price scale','Chart settings'])
     await expect(actions.getByRole('button',{name:label,exact:true})).toBeVisible();
   await expect(actions.locator('.chart-tools summary')).toBeVisible();
-  const [t,c,a,f,h]=await Promise.all([ticker,controls,actions,frames,header].map(el=>el.boundingBox()));
-  expect(c.y).toBeGreaterThanOrEqual(t.y+t.height-1);
-  expect(a.y).toBeGreaterThanOrEqual(t.y+t.height-1);
-  expect(f.y).toBeGreaterThanOrEqual(t.y+t.height-1);
-  expect(a.x).toBeGreaterThan(t.x);
-  expect(Math.abs(a.x+a.width-(c.x+c.width))).toBeLessThanOrEqual(2);
-  expect(c.x+c.width).toBeLessThanOrEqual(h.x+h.width+1);
+  const [t,a,f,h]=await Promise.all([ticker,actions,frames,header].map(el=>el.boundingBox()));
+  const centerY=box=>box.y+box.height/2;
+  expect(f.x).toBeGreaterThan(t.x+t.width);
+  expect(Math.abs(centerY(f)-centerY(t))).toBeLessThanOrEqual(2);
+  expect(f.width).toBeLessThanOrEqual(290);
+  if(h.width>730){
+    expect(a.x).toBeGreaterThanOrEqual(f.x+f.width);
+    expect(Math.abs(centerY(a)-centerY(t))).toBeLessThanOrEqual(2);
+    expect(h.height).toBeLessThanOrEqual(55);
+  }else{
+    expect(a.y).toBeGreaterThanOrEqual(Math.max(t.y+t.height,f.y+f.height));
+    expect(h.height).toBeLessThanOrEqual(105);
+  }
+  expect(a.x+a.width).toBeLessThanOrEqual(h.x+h.width+1);
   const sizes=await header.evaluate(el=>({
     ticker:parseFloat(getComputedStyle(el.querySelector('.chart-ticker-name')).fontSize),
     control:Math.max(...[...el.querySelectorAll('.chart-toolbar-actions>button,.chart-timeframes button')].map(b=>parseFloat(getComputedStyle(b).fontSize)))
   }));
-  expect(sizes.ticker).toBeGreaterThanOrEqual(30);
-  expect(sizes.ticker).toBeGreaterThanOrEqual(sizes.control*2);
+  expect(sizes.ticker).toBeGreaterThanOrEqual(22);
+  expect(sizes.ticker).toBeGreaterThan(sizes.control*1.6);
   expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize().width+1);
 }
 for(const width of [1440,768,390,320]){
-  test('prominent ticker and lower right controls at '+width+'px, including fullscreen',async({page})=>{
+  test('compact chart toolbar stays usable at '+width+'px, including fullscreen',async({page})=>{
     await page.setViewportSize({width,height:844});
     const errors=[];page.on('pageerror',error=>errors.push(error.message));
     await page.goto('./');
