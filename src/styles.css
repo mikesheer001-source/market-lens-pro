@@ -711,12 +711,13 @@ tr[data-vol-symbol] td:nth-child(3){min-width:138px}
 .options-strike-lanes.sell .options-strike-marker { top:calc(var(--strike-lane) * 54px + 8px); }
 .options-strike-marker:has(.is-dragging) { z-index:3; }
 .options-strike-chip {
+  --leg-color:var(--green);
   position:absolute; top:0; left:0; transform:translateX(-50%);
   z-index:1; display:grid; gap:1px; width:66px; min-height:44px; padding:3px 4px; white-space:nowrap;
   touch-action:none; user-select:none; -webkit-touch-callout:none; cursor:grab; font:inherit; font-size:12px; font-weight:700; line-height:1;
-  color:var(--green); border:1px solid currentColor; border-radius:8px; background:color-mix(in srgb,var(--green) 14%,var(--bg));
+  color:var(--leg-color); border:1px solid currentColor; border-radius:8px; background:color-mix(in srgb,var(--leg-color) 14%,var(--bg));
 }
-.options-strike-chip.sell { color:var(--red); background:color-mix(in srgb,var(--red) 14%,var(--bg)); }
+.options-strike-chip[data-strike-type=put] { --leg-color:var(--red); }
 /* Speech-bubble pointers face the strike ruler, following their draggable chip. */
 .options-strike-chip::after {
   content:""; position:absolute; left:50%; width:0; height:0; transform:translateX(-50%);
@@ -748,6 +749,8 @@ tr[data-vol-symbol] td:nth-child(3){min-width:138px}
 .options-quick-add [data-quick-type=call] { --leg-color:var(--green); }
 .options-quick-add [data-quick-type=put] { --leg-color:var(--red); }
 .options-quick-add .btn.small { min-width:0; min-height:44px; padding:7px 5px; border-radius:8px; font-size:12px; color:var(--leg-color); border-color:color-mix(in srgb,var(--leg-color) 42%,var(--border)); background:color-mix(in srgb,var(--leg-color) 9%,var(--bg)); }
+.options-quick-add [data-quick-side=buy] span { color:var(--green); }
+.options-quick-add [data-quick-side=sell] span { color:var(--red); }
 .options-quick-add .btn.small:hover { border-color:var(--leg-color); background:color-mix(in srgb,var(--leg-color) 18%,var(--bg)); transform:none; }
 .options-quick-add .btn.small:focus-visible { outline:2px solid var(--leg-color); outline-offset:2px; }
 .options-strike-chip:focus-visible, .options-month button:focus-visible, .options-view-switch button:focus-visible {

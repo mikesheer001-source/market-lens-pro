@@ -613,7 +613,7 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
   }
   const positionPct = (strike,{low,high}) => 7 + 86 * clamp((strike-low)/(high-low),0,1);
   const strikeChip = (leg,i,side,color) => '<button type="button" class="options-strike-chip '+side+'" data-strike-leg="'+i+
-    '" aria-label="Move leg '+(i+1)+' strike, '+esc(strikeLabel(leg))+'" aria-haspopup="dialog" title="Hold to edit, or press Enter">'+
+    '" data-strike-type="'+esc(leg.type)+'" aria-label="Move leg '+(i+1)+' strike, '+esc(strikeLabel(leg))+'" aria-haspopup="dialog" title="Hold to edit, or press Enter">'+
     '<span data-flip="'+i+'">'+(side==='buy'?'B':'S')+' · </span><span>'+esc(strikeLabel(leg))+'</span><small'+(color?' style="--expiry-color:'+color+'"':'')+'>'+esc(leg.expiry?.slice(5) ?? '')+'</small></button>';
 
   function renderStrikeBars(domain) {

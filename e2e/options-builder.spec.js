@@ -147,11 +147,10 @@ test('quick controls group calls and puts and the legs retain their buy and sell
   const [buyCall,sellCall,buyPut,sellPut]=await buttons.evaluateAll(items=>
     items.map(button=>({accent:getComputedStyle(button).color,background:getComputedStyle(button).backgroundColor,
       action:getComputedStyle(button.firstElementChild||button).color})));
-  expect(sellCall).toEqual(buyCall);
-  expect(buyPut).toEqual(sellPut);
+  expect(sellCall.background).toBe(buyCall.background);
   expect(buyPut.background).not.toBe(buyCall.background);
-  expect(sellCall.action).toBe(sellCall.accent);
-  expect(buyPut.action).toBe(buyPut.accent);
+  expect(sellCall.action).toBe(sellPut.accent);
+  expect(buyPut.action).toBe(buyCall.accent);
   await buy.click();
   await sell.click();
   const buyMarker = builder.locator('[data-strike-leg="0"]');
@@ -164,6 +163,12 @@ test('quick controls group calls and puts and the legs retain their buy and sell
   await builder.locator('[data-flip="0"]').click();
   await expect(builder.locator('.options-strike-lanes.sell [data-strike-leg="0"]')).toBeVisible();
   await expect(builder.locator('.options-strike-lanes.buy [data-strike-leg]')).toHaveCount(0);
+  await expect(buyMarker).toHaveCSS('color',buyCall.accent);
+  await expect(buyMarker).toHaveCSS('border-top-color',buyCall.accent);
+  await builder.locator('[data-flip="1"]').click();
+  await expect(builder.locator('.options-strike-lanes.buy [data-strike-leg="1"]')).toBeVisible();
+  await expect(sellMarker).toHaveCSS('color',sellPut.accent);
+  await expect(sellMarker).toHaveCSS('border-top-color',sellPut.accent);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(391);
 });
 
