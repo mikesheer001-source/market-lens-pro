@@ -184,9 +184,12 @@ test('anchors the sideways payoff to the scenario date and keeps the dot at the 
   await expect.poll(()=>dateAligned('Dec 26')).toBe(true);
   const width=page.locator('#price-chart').getByRole('slider',{name:'Resize P&L overlay'});
   await expect(width).toBeVisible();
+  await expect(width).toHaveCSS('width','18px');
   await width.press('Home');
+  await expect(width).toHaveAttribute('aria-valuenow','5');
   const profitWidth=()=>page.evaluate(()=>window.payoffDrawing.fills['#267659']);
-  await expect.poll(profitWidth).toBeLessThan(100);
+  await expect.poll(profitWidth).toBeLessThan(12);
+  await expect(width).toBeVisible();
   const narrow=await profitWidth();
   const grip=await width.boundingBox();
   const x=grip.x+grip.width/2,y=grip.y+grip.height/2;

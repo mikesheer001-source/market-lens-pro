@@ -3,7 +3,7 @@ import {createHistoryCache,frameLatest} from './history-cache.js';
 import {createMedianDotLayer,projectionChartSlots} from './options-median-chart.js';
 import {readChartWorkspace,writeChartWorkspace,chartAlertLevels,chartOptionLevels,matchingTradeMarkers} from './chart-workspace.js';
 import {chartOptionsPayoff,chartOptionsPnl} from './chart-options-pnl.js';
-import {optionsPayoffPrimitive,payoffBandWidth,payoffDateBracket,payoffDateLabel,signedPayoff} from './options-payoff-chart.js';
+import {MIN_PAYOFF_SIZE,optionsPayoffPrimitive,payoffPlotWidth,payoffSizeForWidth,payoffDateBracket,payoffDateLabel,signedPayoff} from './options-payoff-chart.js';
 import {readWorkspaceLayout,writeWorkspaceLayout,moveWorkspace} from './workspace-layout.js';
 import {getOptionsDevice, requestOptions} from './options-api.js';
 import {loadOptionsMedians, medianHorizons, loadOptionsProbability, probabilityHorizons, probabilityBands} from './options-median.js';
@@ -93,7 +93,7 @@ async function initApp(){
   let payoffSize=100;
   try{
     const saved=Number(localStorage.getItem(payoffSizeKey));
-    if(saved>=50&&saved<=200)payoffSize=saved;
+    if(saved>=MIN_PAYOFF_SIZE&&saved<=200)payoffSize=saved;
   }catch{}
   const optionsDockSizeKey='market-lens-options-dock-size-v1';
   const optionsDockSize={};
@@ -2662,7 +2662,7 @@ async function initApp(){
     handle.innerHTML=chartResizeGrip;
     handle.setAttribute('role','slider');
     handle.setAttribute('aria-label','Resize P&L overlay');
-    handle.setAttribute('aria-valuemin','50');
+    handle.setAttribute('aria-valuemin',MIN_PAYOFF_SIZE);
     handle.setAttribute('aria-valuemax','200');
     cell.append(handle);
     let drag=null;
@@ -2671,7 +2671,7 @@ async function initApp(){
       handle.setAttribute('aria-valuetext',payoffSize+' percent of default width');
     };
     const resize=value=>{
-      payoffSize=Math.round(Math.max(50,Math.min(200,value)));
+      payoffSize=Math.round(Math.max(MIN_PAYOFF_SIZE,Math.min(200,value)));
       describe();
       refresh();
     };
@@ -2682,7 +2682,8 @@ async function initApp(){
     describe();
     handle.addEventListener('pointerdown',event=>{
       if(event.button!==0||drag)return;
-      drag={pointer:event.pointerId,x:event.clientX,size:payoffSize,scale:100/payoffBandWidth(chartWidth())};
+      const width=chartWidth();
+      drag={pointer:event.pointerId,x:event.clientX,size:payoffSize,width,plotWidth:payoffPlotWidth(width,payoffSize)};
       handle.focus({preventScroll:true});
       handle.setPointerCapture(event.pointerId);
       handle.classList.add('is-resizing');
@@ -2690,7 +2691,9 @@ async function initApp(){
       event.preventDefault();
     });
     handle.addEventListener('pointermove',event=>{
-      if(event.pointerId===drag?.pointer)resize(drag.size+(event.clientX-drag.x)*drag.scale);
+      if(event.pointerId!==drag?.pointer)return;
+      const delta=event.clientX-drag.x;
+      resize(delta===0?drag.size:payoffSizeForWidth(drag.width,drag.plotWidth+delta));
     });
     const finish=event=>{
       if(event.pointerId!==drag?.pointer)return;
@@ -2709,7 +2712,7 @@ async function initApp(){
       save();
     });
     handle.addEventListener('keydown',event=>{
-      const sizes={ArrowLeft:payoffSize-10,ArrowRight:payoffSize+10,Home:50,End:200,Enter:100};
+      const sizes={ArrowLeft:payoffSize-5,ArrowRight:payoffSize+5,Home:MIN_PAYOFF_SIZE,End:200,Enter:100};
       if(!Object.hasOwn(sizes,event.key))return;
       event.preventDefault();
       resize(sizes[event.key]);
@@ -2816,7 +2819,7 @@ async function initApp(){
     const revealPayoff=frameLatest(()=>{
       if(!el.isConnected||!activePayoff?.available)return;
       const x=dateX(),range=timeScale.getVisibleLogicalRange(),width=timeScale.width();
-      const edge=width-payoffBandWidth(width,payoffSize)-5;
+      const edge=width-payoffPlotWidth(width,payoffSize)-26;
       if(x==null||!range||edge<=12||x>=12&&x<=edge)return;
       const barsPerPixel=(range.to-range.from+1)/width;
       if(x<12){

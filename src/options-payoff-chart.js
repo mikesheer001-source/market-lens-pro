@@ -8,8 +8,18 @@ const DATE_LABEL = new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',
 const TIME_LABEL = new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',month:'short',day:'numeric',
   hour:'numeric',minute:'2-digit',timeZoneName:'short'});
 export const signedPayoff = value => (value>0?'+':value<0?'−':'')+MONEY.format(Math.abs(value));
-export const payoffBandWidth = (width,size=100) =>
-  Math.min(width*.6,Math.max(64,Math.min(210,Math.max(94,width*.21))*size/100));
+export const MIN_PAYOFF_SIZE = 5;
+const defaultBandWidth = width => Math.min(210,Math.max(94,width*.21));
+const previousMinPlotWidth = width => Math.max(64,defaultBandWidth(width)*.5)-21;
+export function payoffPlotWidth(width,size=100){
+  const minimum=previousMinPlotWidth(width);
+  const preferred=size<50?minimum*size/50:Math.max(minimum,defaultBandWidth(width)*size/100-21);
+  return Math.min(width*.6-21,preferred);
+}
+export function payoffSizeForWidth(width,plotWidth){
+  const minimum=previousMinPlotWidth(width);
+  return plotWidth<=minimum?50*plotWidth/minimum:100*(plotWidth+21)/defaultBandWidth(width);
+}
 export const payoffDateLabel = (date,intraday) => (intraday?TIME_LABEL:DATE_LABEL).format(date);
 
 const chartTimeMs = time => typeof time==='number'?time*1000:Date.parse(time+'T00:00:00Z');
@@ -54,10 +64,11 @@ export function optionsPayoffPrimitive(series,readPayoff,timeScale,{labelDate=fa
     const zero=dateX();
     target.useMediaCoordinateSpace(({context:ctx,mediaSize:{width,height}})=>{
       if(zero==null||zero<0||zero>=width||width<145||height<85){onResizeCorner?.(null);return;}
-      const left=Math.max(0,zero-8),right=Math.min(width-4,zero+payoffBandWidth(width,size)-21);
-      const band=right-left+5;
+      const right=Math.min(width-4,zero+payoffPlotWidth(width,size)),plotWidth=right-zero;
+      const left=Math.max(0,zero-Math.min(8,plotWidth*.2));
+      const band=right-left+Math.min(5,plotWidth*.12);
       const top=38, bottom=height-9;
-      const hasRoom=right-zero>=36;
+      const hasRoom=plotWidth>=2,hasLabels=plotWidth>=36;
       onResizeCorner?.(hasRoom?right+3:null);
       ctx.save();
       if(hasRoom){
@@ -88,17 +99,19 @@ export function optionsPayoffPrimitive(series,readPayoff,timeScale,{labelDate=fa
       const maximum=Math.max(1,...rows.map(({pnl})=>Math.abs(pnl)),Number.isFinite(spotPnl)?Math.abs(spotPnl):0);
       const x=pnl=>zero+Math.abs(pnl)/maximum*(right-zero);
 
-      ctx.fillStyle='#dce8df';
-      ctx.font='600 11px system-ui, sans-serif';
-      ctx.textBaseline='top';
-      ctx.fillText(payoff.mode==='expiry'?'P&L at expiry':'Modeled P&L',zero,5,right-zero);
-      ctx.fillStyle='#a8b7b0';
-      ctx.font='10px system-ui, sans-serif';
-      ctx.fillText('$0',zero,21);
-      const limit=SCALE_MONEY.format(maximum);
-      ctx.fillText(limit,right-ctx.measureText(limit).width,21);
+      if(hasLabels){
+        ctx.fillStyle='#dce8df';
+        ctx.font='600 11px system-ui, sans-serif';
+        ctx.textBaseline='top';
+        ctx.fillText(payoff.mode==='expiry'?'P&L at expiry':'Modeled P&L',zero,5,plotWidth);
+        ctx.fillStyle='#a8b7b0';
+        ctx.font='10px system-ui, sans-serif';
+        ctx.fillText('$0',zero,21);
+        const limit=SCALE_MONEY.format(maximum);
+        ctx.fillText(limit,right-ctx.measureText(limit).width,21);
+      }
 
-      ctx.lineWidth=2.5;
+      ctx.lineWidth=Math.min(2.5,plotWidth/5);
       ctx.lineJoin='round';
       for(const [negative,color,fill] of [[false,PROFIT,PROFIT_FILL],[true,LOSS,LOSS_FILL]]){
         const segments=[];
@@ -134,12 +147,13 @@ export function optionsPayoffPrimitive(series,readPayoff,timeScale,{labelDate=fa
         const next=rows[Math.min(3,rows.length-1)];
         const tipX=x(tip.pnl);
         const angle=Math.atan2(tip.y-next.y,tipX-x(next.pnl));
+        const arrowSize=Math.min(8,plotWidth/4);
         ctx.strokeStyle=tip.pnl<0?LOSS:PROFIT;
-        ctx.lineWidth=2;
+        ctx.lineWidth=Math.min(2,arrowSize/2);
         ctx.beginPath();
-        ctx.moveTo(tipX-8*Math.cos(angle-.55),tip.y-8*Math.sin(angle-.55));
+        ctx.moveTo(tipX-arrowSize*Math.cos(angle-.55),tip.y-arrowSize*Math.sin(angle-.55));
         ctx.lineTo(tipX,tip.y);
-        ctx.lineTo(tipX-8*Math.cos(angle+.55),tip.y-8*Math.sin(angle+.55));
+        ctx.lineTo(tipX-arrowSize*Math.cos(angle+.55),tip.y-arrowSize*Math.sin(angle+.55));
         ctx.stroke();
       }
       if(Number.isFinite(spotPnl)){
@@ -154,17 +168,19 @@ export function optionsPayoffPrimitive(series,readPayoff,timeScale,{labelDate=fa
         ctx.setLineDash([]);
         ctx.fillStyle=color;
         ctx.beginPath();
-        ctx.arc(dotX,spotY,4,0,Math.PI*2);
+        ctx.arc(dotX,spotY,Math.min(4,plotWidth/5),0,Math.PI*2);
         ctx.fill();
-        const label=signedPayoff(spotPnl);
-        ctx.font='600 11px system-ui, sans-serif';
-        const box=Math.min(band-8,ctx.measureText(label).width+10);
-        const labelX=Math.max(left+4,Math.min(dotX-box/2,right-box));
-        const labelY=spotY-21<top?spotY+7:spotY-21;
-        ctx.fillStyle='#101515';
-        ctx.fillRect(labelX,labelY,box,15);
-        ctx.fillStyle=color;
-        ctx.fillText(label,labelX+5,labelY+1,box-10);
+        if(hasLabels){
+          const label=signedPayoff(spotPnl);
+          ctx.font='600 11px system-ui, sans-serif';
+          const box=Math.min(band-8,ctx.measureText(label).width+10);
+          const labelX=Math.max(left+4,Math.min(dotX-box/2,right-box));
+          const labelY=spotY-21<top?spotY+7:spotY-21;
+          ctx.fillStyle='#101515';
+          ctx.fillRect(labelX,labelY,box,15);
+          ctx.fillStyle=color;
+          ctx.fillText(label,labelX+5,labelY+1,box-10);
+        }
       }
       ctx.restore();
     });

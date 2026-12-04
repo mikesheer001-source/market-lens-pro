@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {chartOptionsPnl,chartOptionsPayoff} from '../src/chart-options-pnl.js';
-import {optionsPayoffPrimitive,payoffDateBracket} from '../src/options-payoff-chart.js';
+import {MIN_PAYOFF_SIZE,optionsPayoffPrimitive,payoffDateBracket,payoffPlotWidth,payoffSizeForWidth} from '../src/options-payoff-chart.js';
 
 const now=Date.parse('2026-11-27T00:00:00Z');
 const expiry='2026-12-18';
@@ -141,6 +141,16 @@ test('anchors exact chart dates and interpolates a payoff between date slots',()
   const intraday=Date.parse('2026-12-18T20:00:00Z')/1000;
   assert.deepEqual(payoffDateBracket([intraday,intraday+7200],(intraday+3600)*1000),
     {start:intraday,end:intraday+7200,fraction:.5});
+});
+
+test('supports a payoff width one tenth of the previous minimum and maps drag distance to size',()=>{
+  for(const [paneWidth,oldMinimum] of [[300,43],[800,63],[1400,84]]){
+    const minimum=payoffPlotWidth(paneWidth,MIN_PAYOFF_SIZE);
+    assert.equal(minimum,oldMinimum/10);
+    assert.equal(payoffSizeForWidth(paneWidth,minimum),MIN_PAYOFF_SIZE);
+    const wider=minimum+35;
+    assert.ok(Math.abs(payoffPlotWidth(paneWidth,payoffSizeForWidth(paneWidth,wider))-wider)<.001);
+  }
 });
 
 test('shortens unbounded payoff tails and draws a continuation arrow in the payoff color',()=>{

@@ -835,8 +835,9 @@ tr[data-vol-symbol] td:nth-child(3){min-width:138px}
 .chart-resize-handle:hover,.chart-resize-handle:focus-visible,.chart-resize-handle.is-resizing { color:var(--green); background:#26332c; }
 .chart-payoff-resize {
   right:auto; bottom:2px; transform:translateX(-100%); cursor:ew-resize;
-  width:34px; height:30px; color:#d2e7da; background:#253a30;
+  width:18px; height:18px; color:#d2e7da; background:#253a30;
 }
+.chart-payoff-resize svg { width:13px; height:13px; }
 .chart-payoff-resize[hidden] { display:none; }
 .chart-is-fullscreen .chart-ranges { padding-right:7px; }
 .chart-settings-content{padding:14px;display:grid;gap:12px}
