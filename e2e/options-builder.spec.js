@@ -663,7 +663,7 @@ test('shows call and put strike bars for the selected expiry in both builder lay
   const mode=dock.getByRole('combobox',{name:'Strike bars'});
   await mode.selectOption('depth');
   await expect(call).toHaveAttribute('data-activity-count','5');
-  await expect(put).toHaveCount(0);
+  await expect(put).toHaveAttribute('data-activity-count','4');
   await mode.selectOption('off');
   await expect(bars).toBeHidden();
 });
