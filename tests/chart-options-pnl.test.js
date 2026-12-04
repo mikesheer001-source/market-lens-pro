@@ -194,3 +194,20 @@ test('mid, last and market marks use the correct prices and independent timestam
   snapshot.legs[1].quote.tradeTime=now+61_000;
   assert.equal(chartOptionsPnl(snapshot,'SPY',bars,now).status,'missing-live-quotes');
 });
+
+test('rejects a synthetic vertical credit above its width and keeps an entered fill',()=>{
+  const snapshot=position();
+  snapshot.quoteMethod='last';
+  Object.assign(snapshot.legs[0],{side:'sell',entry:7.25,entryMethod:'last',
+    quote:{...quote(6.4,6.6),last:7.25,tradeTime:now-86_400_000}});
+  Object.assign(snapshot.legs[1],{side:'buy',entry:1.75,entryMethod:'last',
+    quote:{...quote(2.2,2.4),last:1.75,tradeTime:now}});
+  assert.match(chartOptionsPayoff(snapshot,'SPY',now).reason,/Last.*\$500\.00 spread/);
+  assert.equal(chartOptionsPnl(snapshot,'SPY',bars,now).markPnl,null);
+
+  snapshot.packagePremium=-400;
+  assert.equal(chartOptionsPayoff(snapshot,'SPY',now).pnlAt(110),-100);
+  assert.match(chartOptionsPnl(snapshot,'SPY',bars,now).reason,/Last.*\$500\.00 spread/);
+  snapshot.quoteMethod='market';
+  assert.ok(Math.abs(chartOptionsPnl(snapshot,'SPY',bars,now).markPnl+40)<1e-9);
+});

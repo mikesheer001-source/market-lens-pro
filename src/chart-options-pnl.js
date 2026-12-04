@@ -1,5 +1,6 @@
 import {OPTION_QUOTE_METHODS,optionQuotePrice,AWAITING_OPTION_ENTRY} from './options-quote-pricing.js';
 import {expirationTime,expiryPnl,expiryStats,initialDebit,optionsScenarioDate,scenarioPnl} from './options-payoff.js';
+import {verticalEntryQuoteIssue,verticalQuoteIssue} from './options-vertical.js';
 
 const numeric=value=>value===''||value==null?null:Number(value);
 const units=leg=>(leg.side==='buy'?1:-1)*leg.quantity*leg.multiplier;
@@ -33,6 +34,8 @@ function positionDebit({legs,fee,packagePremium}){
     if(missing.length)return missing.every(leg=>leg.awaitingEntry)?
       unavailable('awaiting-quote',AWAITING_OPTION_ENTRY):
       unavailable('missing-premium','Enter each manual leg premium or a net package premium in Options Builder.');
+    const issue=verticalEntryQuoteIssue(legs,initialDebit(legs));
+    if(issue)return unavailable('invalid-quote-entry',issue);
   }
   const fees=legs.reduce((sum,leg)=>sum+fee*leg.quantity,0);
   const debit=packagePremium==null?initialDebit(legs,fee):packagePremium+fees;
@@ -103,6 +106,8 @@ export function chartOptionsPnl(snapshot,symbol,bars,now=Date.now()){
   if(typeof debit!=='number')return debit;
 
   const liquidation=legs.reduce((sum,leg,i)=>sum+units(leg)*marks[i].price,0);
+  const issue=verticalQuoteIssue(legs,liquidation,method);
+  if(issue)return unavailable('invalid-quote-mark',issue);
   const markPnl=liquidation-debit;
   const quoteTime=Math.min(...marks.map(mark=>mark.time));
   const expirations=legs.map(leg=>leg.expiresAt);

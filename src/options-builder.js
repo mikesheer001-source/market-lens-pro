@@ -3,7 +3,7 @@ import {MAX_LEGS, PRESETS, boxRate, expirationTime, expiryPnl, expiryStats, init
   netGreeks, scenarioPnl, optionsScenarioDate} from './options-payoff.js';
 import {nearestStrike, matchOrderedStrikes, strikeDomain, strikeTargets, groupStrikeTargets, strikeRulerTicks,
   strikeRangeRequest, coversStrikeRange} from './options-strike-ruler.js';
-import {verticalSpreadMetrics} from './options-vertical.js';
+import {verticalEntryQuoteIssue,verticalQuoteIssue,verticalSpreadMetrics} from './options-vertical.js';
 import {OPTION_QUOTE_METHODS,optionQuotePrice,usableOptionSnapshot,automaticOptionEntry,AWAITING_OPTION_ENTRY} from './options-quote-pricing.js';
 import {OPTIONS_DEVICE_KEY, getOptionsDevice, optionsApiUrl, requestOptions} from './options-api.js';
 
@@ -1434,15 +1434,19 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
     const estimates=validFee&&legs.length&&legs.every(leg=>Number.isInteger(leg.quantity)&&leg.quantity>0)?
       Object.fromEntries(methods.map(([method])=>{
         const priced=legs.map(leg=>({...leg,entry:automaticPrice(leg,method)}));
-        return [method,priced.every(leg=>leg.entry!=='')?initialDebit(priced,fee):null];
+        if(priced.some(leg=>leg.entry===''))return [method,null];
+        const issue=verticalQuoteIssue(priced,initialDebit(priced),method);
+        return [method,{debit:initialDebit(priced,fee),issue}];
       })):null;
     const estimateAvailable=estimates&&Object.values(estimates).some(value=>value!=null);
+    const selectedEstimate=estimates?.[state.quoteMethod];
     $('estimates').innerHTML=(estimateAvailable?methods.map(([method,label])=>
-      '<span>'+label+' entry <strong>'+premium(estimates[method])+'</strong></span>').join(''):'')+
-      (estimates?.[state.quoteMethod]!=null?
+      '<span>'+label+' entry <strong>'+esc(estimates[method]?.issue?'Outside spread bounds':premium(estimates[method]?.debit))+
+      '</strong></span>').join(''):'')+
+      (selectedEstimate&&!selectedEstimate.issue?
         '<button type="button" class="btn small" data-ob="use-pricing">Replace entries with '+OPTION_QUOTE_METHODS[state.quoteMethod]+'</button>':
-        '<span>'+esc(state.quoteMethod==='last'?'Last trade prices are required for every leg to show the Last entry price.':
-          'Bid and ask quotes are required for every leg to show package prices.')+'</span>');
+        '<span>'+esc(selectedEstimate?.issue||(state.quoteMethod==='last'?'Last trade prices are required for every leg to show the Last entry price.':
+          'Bid and ask quotes are required for every leg to show package prices.'))+'</span>');
     const showEmpty = text => {
       $('metrics').innerHTML = '';
       $('greeks').textContent = '';
@@ -1468,6 +1472,8 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
       const invalid=legs.filter(leg=>leg.entry==null||leg.entry<0||leg.entry>1e6);
       if(invalid.length)return showEmpty(invalid.every(leg=>leg.awaitingEntry&&!leg.manualEntry)?
         AWAITING_OPTION_ENTRY:'Enter the premium for each manual leg or a signed package price.');
+      const issue=verticalEntryQuoteIssue(legs,initialDebit(legs));
+      if(issue)return showEmpty(issue);
     }
     const debit = pkg == null ? initialDebit(legs,fee) : pkg + legs.reduce((sum,leg) => sum+fee*leg.quantity,0);
     const now = Date.now();
@@ -1484,7 +1490,8 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
     if (box) {
       metrics.push(['Settlement cash flow',dollars(box.payout)],['Days to settlement',num(Math.max(0,box.days),1)],
         [box.payout > 0 ? 'Annualized lending yield' : 'Annualized borrowing cost',pct(box.annualized)]);
-      if (estimates?.mid!=null) metrics.push(['Annualized at quote midpoint',pct(boxRate(legs,estimates.mid,now,expiry)?.annualized)]);
+      if (estimates?.mid&&!estimates.mid.issue)
+        metrics.push(['Annualized at quote midpoint',pct(boxRate(legs,estimates.mid.debit,now,expiry)?.annualized)]);
     }
     $('metrics').innerHTML = metrics.map(([label,value]) => '<div><small>'+esc(label)+'</small><strong>'+esc(value)+'</strong></div>').join('');
     const scenarioSlider=$('scenario-time'),dateOutput=$('date-output');

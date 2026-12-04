@@ -1,7 +1,35 @@
-import {optionQuotePrice} from './options-quote-pricing.js';
+import {OPTION_QUOTE_METHODS,optionQuotePrice} from './options-quote-pricing.js';
 import {expirationTime,expiryStats,initialDebit} from './options-payoff.js';
 const numeric=value=>value===''||value==null?null:Number(value);
 const invalid=reason=>({valid:false,reason});
+const dollars=new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'});
+
+// A vertical's signed package value is between zero and its full settlement value.
+export function verticalQuoteIssue(legs,netPremium,method){
+  if(legs.length!==2)return '';
+  const [first,second]=legs;
+  const quantity=Number(first.quantity),multiplier=Number(first.multiplier??100);
+  if(!['call','put'].includes(first.type)||first.type!==second.type||
+    !['buy','sell'].includes(first.side)||!['buy','sell'].includes(second.side)||first.side===second.side||
+    !first.expiry||first.expiry!==second.expiry||first.root!==second.root||
+    !(quantity>0)||quantity!==Number(second.quantity)||!(multiplier>0)||multiplier!==Number(second.multiplier??100))return '';
+  const [buy,sell]=first.side==='buy'?[first,second]:[second,first];
+  const strikeDifference=Number(sell.strike)-Number(buy.strike);
+  const width=Math.abs(strikeDifference)*quantity*multiplier;
+  if(!(width>0&&Number.isFinite(width)&&Number.isFinite(netPremium)))return '';
+  const value=netPremium*Math.sign(strikeDifference)*(first.type==='call'?1:-1);
+  if(value>=-1e-7&&value<=width+1e-7)return '';
+  const label=OPTION_QUOTE_METHODS[method]??'Combined quote';
+  const message=label+' prices imply a net premium outside the '+dollars.format(width)+' spread bounds.';
+  return method==='last'?message+' The legs can trade at different times. Try Mid or Market.':message;
+}
+
+export function verticalEntryQuoteIssue(legs,netPremium){
+  if(legs.some(leg=>leg.manualEntry||!leg.entryMethod))return '';
+  const method=legs[0]?.entryMethod;
+  return verticalQuoteIssue(legs,netPremium,legs.every(leg=>leg.entryMethod===method)?method:null);
+}
+
 /** Exact two-leg expiration risk for a same-expiry, same-type, 1:1 vertical spread. */
 export function verticalSpreadMetrics(legs,fee=0,now=Date.now(),method='mid'){
   if(!Array.isArray(legs)||legs.length!==2)return invalid('A vertical spread needs exactly two option legs.');
@@ -27,6 +55,8 @@ export function verticalSpreadMetrics(legs,fee=0,now=Date.now(),method='mid'){
   if(!quotes.every(Boolean))return invalid(method==='last'?'Last trade prices are required for both listed contracts.':
     'Bid/ask quotes are required for both listed contracts.');
   if(!Number.isFinite(fee)||fee<0||fee>10000)return invalid('Enter a valid fee per contract.');
+  const issue=verticalEntryQuoteIssue(normalized,initialDebit(normalized));
+  if(issue)return invalid(issue);
   const netEntry=initialDebit(normalized,fee),stats=expiryStats(normalized,netEntry);
   const maxProfit=stats.high,maxLoss=Math.max(0,-stats.low);
   if(!Number.isFinite(netEntry)||!Number.isFinite(maxProfit)||!Number.isFinite(maxLoss))

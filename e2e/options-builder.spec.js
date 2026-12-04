@@ -744,6 +744,44 @@ test('shows call and put strike bars for the selected expiry in both builder lay
   await expect(bars).toBeHidden();
 });
 
+test('flags a Last-based vertical credit above the spread width and recalculates with Market',async({page})=>{
+  const now=new Date('2026-12-04T16:00:00Z'),expiry='2027-01-15';
+  await page.clock.setFixedTime(now);
+  const time=now.toISOString();
+  const contracts=[
+    {strike:100,bid:6.4,ask:6.6,last:7.25,tradeTime:new Date(+now-86_400_000).toISOString()},
+    {strike:105,bid:2.2,ask:2.4,last:1.75,tradeTime:time}
+  ].map(({strike,...quote})=>({symbol:'SPY'+expiry+'C'+strike,root:'SPY',type:'call',expiry,strike,multiplier:100,
+    quote:{...quote,time}}));
+  await page.route('**/api/options/**',route=>{
+    const path=new URL(route.request().url()).pathname;
+    if(path.endsWith('/device'))return route.fulfill({status:204});
+    if(path.endsWith('/expirations'))return route.fulfill({json:{
+      feed:'indicative',expirations:[expiry],underlying:{value:103,time,feed:'IEX'}
+    }});
+    if(path.endsWith('/chain'))return route.fulfill({json:{feed:'indicative',contracts}});
+    return route.fulfill({json:{feed:'indicative',quotes:Object.fromEntries(contracts.map(row=>[row.symbol,row.quote]))}});
+  });
+  await page.goto('./#options-setup='+'b'.repeat(64));
+  const builder=page.locator('#options-builder');
+  await expect(builder.locator('[data-ob=status]')).toContainText('2 contracts');
+  await builder.getByLabel('Strategy preset').selectOption('Bear call credit spread');
+  await builder.getByRole('button',{name:'Apply preset'}).click();
+  const pricing=builder.getByRole('combobox',{name:'Quote pricing'});
+  await pricing.selectOption('last');
+  await expect(builder.locator('[data-ob=plot]')).toContainText('$500.00 spread');
+  await expect(builder.locator('[data-ob=metrics]')).toBeEmpty();
+  await expect(builder.getByLabel('Leg 1 entry')).toHaveValue('7.25');
+  await page.locator('.sidebar [data-tab="charts"]').click();
+  await page.locator('[data-action="chart-options-toggle"]').click();
+  await expect(page.locator('#options-pnl-readout')).toContainText('$500.00 spread');
+  const dock=page.locator('#chart-options-dock');
+  await dock.getByRole('combobox',{name:'Quote pricing'}).selectOption('market');
+  await expect(dock.locator('[data-ob=metrics]')).toContainText('$400.00 credit');
+  await expect(dock.locator('[data-ob=metrics]')).toContainText('Max loss$100.00');
+  await expect(page.locator('#price-chart')).toHaveAttribute('data-options-payoff-mode','expiry');
+});
+
 test('Mid, Last and Market use the selected quotes while preserving a manually entered premium',async({page})=>{
   const expiry=new Date(Date.now()+21*86_400_000).toISOString().slice(0,10);
   const time=new Date().toISOString(),tradeTime=new Date(Date.now()-25*60_000).toISOString();
