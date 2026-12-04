@@ -129,7 +129,7 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
   let ownerToken = getOptionsDevice(), expirations = [], chain = [], nextPoll = 0;
   let quoteRequest, quoteTimer, quoteError = '';
   let message = '', spotSource = '', drag, rollFrom, resize, groupAnchor = null;
-  let docked = false, legEditor = null;
+  let docked = false, legEditor = null, expiryMoveFrom = null;
   const drafts=new Map();
   const chains=new Map(),chainCoverage=new Map(),receivedCoverage=new WeakMap();
   const rulerView={center:null,zoom:1,baseSpan:null};
@@ -213,7 +213,7 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
     chain = [];
     chains.clear();
     chainCoverage.clear();
-    rollFrom = null;
+    rollFrom = expiryMoveFrom = null;
     expirations = [];
     nextPoll = 0;
   }
@@ -379,7 +379,10 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
         const data = await request('expirations',{symbol:state.symbol},signal);
         if (current !== generation) return;
         expirations = data.expirations || [];
-        state.expiry = expirations.includes(state.expiry) ? state.expiry : expirations[0] || '';
+        if(!expirations.includes(state.expiry)){
+          state.expiry=expirations[0]||'';
+          rollFrom=null;
+        }
         if (data.underlying?.value && spotSource!=='Manual reference') {
           state.price = String(data.underlying.value);
           $('price').value = state.price;
@@ -392,7 +395,8 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
           'No supported expirations returned for '+state.symbol+'.');
         return;
       }
-      const strikes=rollFrom ? state.legs.filter(listedLeg).map(leg=>Number(leg.strike)) : [];
+      const strikes=rollFrom ? state.legs.filter(leg=>leg.expiry===rollFrom.date&&listedLeg(leg))
+        .map(leg=>Number(leg.strike)) : [];
       const data = await loadChain(state.expiry,signal,strikes);
       if (current !== generation) return;
       chain = cacheChain(state.expiry,data);
@@ -521,29 +525,47 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
     }
   }
 
-  function selectExpiry(date) {
-    const previous=tradeExpiry();
+  const formattedExpiry=date=>expiryFormat.format(new Date(date+'T00:00Z'));
+  function selectExpiry(date,{moveGroup=false}={}) {
     if(!date)return;
-    const listed=previous&&state.legs.some(listedLeg);
-    if(date===state.expiry){
+    const dates=activeExpirations();
+    if(moveGroup&&dates.has(date)){
+      cancel();
+      rollFrom=null;
+      expiryMoveFrom=expiryMoveFrom===date?null:date;
+      renderExpiryStrip();
+      setMessage(expiryMoveFrom?'Choose a new expiration for '+formattedExpiry(date)+'.':'Expiration move canceled.');
+      queueQuotes();
+      return;
+    }
+    const groupFrom=moveGroup&&dates.has(expiryMoveFrom)?expiryMoveFrom:null;
+    const previous=groupFrom||tradeExpiry();
+    const listed=previous&&state.legs.some(leg=>leg.expiry===previous&&listedLeg(leg));
+    if(listed&&!ownerToken)return setMessage('Connect option quotes to move this listed trade.');
+    if(groupFrom&&listed&&!expirations.includes(date))return setMessage('Choose a listed expiration.');
+    expiryMoveFrom=groupFrom;
+    if(date===state.expiry&&!groupFrom){
+      renderExpiryStrip();
       if(ownerToken&&!pendingChain&&expiryTimer===undefined&&(!chain.length||listed&&previous!==date)){
         cancel();
-        rollFrom=listed&&previous!==date?previous:null;
+        rollFrom=listed&&previous!==date?{date:previous}:null;
         setMessage('Loading selected expiration…');
         queueExpiryRefresh(0,true);
       }
       return;
     }
-    if(listed&&!ownerToken)return setMessage('Connect option quotes to move this listed trade.');
     cancelQuotes();
     cancel();
-    rollFrom = listed && previous!==date ? previous : null;
+    rollFrom = listed && previous!==date ? {date:previous,group:Boolean(groupFrom)} : null;
     state.expiry = date;
     chain = [];
     if(previous&&!listed){
-      state.legs=state.legs.map(leg=>({...leg,expiry:date}));
+      state.legs=state.legs.map(leg=>leg.expiry===previous?{...leg,expiry:date}:leg);
+      expiryMoveFrom=null;
+      if(groupFrom)clearPackage();
       updatePositions();
-      setMessage('Trade moved to '+expiryFormat.format(new Date(date+'T00:00Z'))+'.');
+      setMessage(groupFrom?'Moved '+formattedExpiry(previous)+' legs to '+formattedExpiry(date)+'.':
+        'Trade moved to '+formattedExpiry(date)+'.');
     }
     renderExpiry();
     renderChain();
@@ -558,18 +580,33 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
       Number(row.strike)===Number(leg.strike));
   }
   function rollLegs(contracts) {
-    const previous = rollFrom;
-    if (!previous || previous === state.expiry || tradeExpiry()!==previous) {
-      rollFrom=null;
-      return '';
+    const roll=rollFrom;
+    rollFrom=null;
+    if(!roll||roll.date===state.expiry)return '';
+    const previous=roll.date;
+    if(roll.group){
+      if(expiryMoveFrom!==previous||!activeExpirations().has(previous))return '';
+      if(state.legs.some(leg=>leg.expiry===state.expiry))return 'Choose an unused expiration to move these legs.';
+      const replacements=state.legs.map(leg=>{
+        if(leg.expiry!==previous)return leg;
+        if(!listedLeg(leg))return {...leg,expiry:state.expiry};
+        const row=matchingContract(contracts.filter(row=>row.symbol&&(row.multiplier??100)===(leg.multiplier??100)),leg,state.expiry);
+        return row&&marketLeg(row,leg.side,leg.quantity);
+      });
+      if(replacements.some(leg=>!leg))return 'Legs kept their original expiration. The selected date is missing a matching contract.';
+      state.legs=replacements;
+      expiryMoveFrom=null;
+      clearPackage();
+      renderLegs();
+      return 'Moved '+formattedExpiry(previous)+' legs to '+formattedExpiry(state.expiry)+'.';
     }
+    if(tradeExpiry()!==previous)return '';
     const strikes=state.legs.map(leg=>Number(leg.strike));
     const replacements=matchOrderedStrikes(strikes,i=>{
       const leg=state.legs[i];
       return listedLeg(leg)?contracts.filter(row=>row.symbol&&row.expiry===state.expiry&&
         row.type===leg.type&&(!leg.root||row.root===leg.root)&&(row.multiplier??100)===(leg.multiplier??100)):[leg];
     },(i,row)=>Math.abs(Number(row.strike)-strikes[i]));
-    rollFrom=null;
     if(!replacements)return 'Trade kept its original expiration. The selected date has no listed setup that preserves the strike order.';
     const changes=replacements.flatMap((row,i)=>Number(row.strike)===strikes[i]?[]:
       [strikeLabel(state.legs[i])+' → '+strikeLabel(row)]);
@@ -582,14 +619,18 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
   function renderExpiry() {
     $('expiry').innerHTML = expirations.length ? expirations.map(date => option(date,date,date===state.expiry)).join('') :
       option('','No expirations loaded');
+    renderExpiryStrip();
+    renderVertical();
+  }
+  function renderExpiryStrip(){
     const strip = $('expiry-strip');
-    const layout=JSON.stringify([docked,expirations]);
+    const activeDates=activeExpirations();
+    const dates=[...new Set([...expirations,...activeDates])].sort();
+    const layout=JSON.stringify([docked,dates,Boolean(expirations.length)]);
     if(strip.dataset.layout===layout){
-      for(const button of strip.querySelectorAll('[data-expiry-day]'))
-        button.setAttribute('aria-pressed',String(button.dataset.expiryDay===state.expiry));
+      renderActiveExpirations(activeDates);
       const manual=$('manual-expiry');
       if(manual)manual.value=state.expiry||tradeExpiry()||'';
-      renderVertical();
       return;
     }
     strip.dataset.layout=layout;
@@ -597,7 +638,7 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
     const left = strip.scrollLeft, top = strip.scrollTop;
     const hadFocus = strip.contains(document.activeElement);
     const groups = new Map();
-    for (const date of expirations) {
+    for (const date of dates) {
       const month = date.slice(0,7);
       if (!groups.has(month)) groups.set(month,[]);
       groups.get(month).push(date);
@@ -610,13 +651,13 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
         const label=docked?'<span>'+esc(expiryDayFormat.format(day))+'</span><small class="options-month-year">’'+
           esc(date.slice(2,4))+'</small>':Number(date.slice(-2));
         return '<button type="button" data-expiry-day="'+esc(date)+'" aria-label="'+esc(expiryFormat.format(day))+
-          '" aria-pressed="'+(date===state.expiry)+'">'+label+'</button>';
-      }).join('')+'</div></div>').join('') :
-      '<label class="field options-manual-expiry">Expiration date<input data-ob="manual-expiry" type="date" value="'+esc(state.expiry||tradeExpiry()||'')+'"></label>';
-    renderActiveExpirations();
+          '" aria-pressed="false">'+label+'</button>';
+      }).join('')+'</div></div>').join('') : '';
+    if(!expirations.length)strip.insertAdjacentHTML('beforeend',
+      '<label class="field options-manual-expiry">Expiration date<input data-ob="manual-expiry" type="date" value="'+esc(state.expiry||tradeExpiry()||'')+'"></label>');
+    renderActiveExpirations(activeDates);
     strip.scrollLeft = left;
     strip.scrollTop = top;
-    renderVertical();
     const selected = strip.querySelector('[aria-pressed="true"]');
     if (selected) {
       if (hadFocus) selected.focus({preventScroll:true});
@@ -629,13 +670,21 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
     const dates=new Set(state.legs.map(leg=>leg.expiry).filter(Boolean));
     return dates.size>1?dates:new Set();
   }
-  function renderActiveExpirations(dates=activeExpirations()){
+  function renderActiveExpirations(dates){
     const strip=$('expiry-strip');
-    const key=[...dates].join(',');
+    if(!dates.has(expiryMoveFrom))expiryMoveFrom=null;
+    const selected=expiryMoveFrom||state.expiry;
+    const key=JSON.stringify([selected,expiryMoveFrom,[...dates]]);
     if(strip.dataset.activeDates===key)return;
     strip.dataset.activeDates=key;
-    for(const button of strip.querySelectorAll('[data-expiry-day]'))
-      button.toggleAttribute('data-active-expiry',dates.has(button.dataset.expiryDay));
+    $('expiry-mode').textContent=expiryMoveFrom?'Pick a new date':dates.size?'Pick a leg date':'';
+    for(const button of strip.querySelectorAll('[data-expiry-day]')){
+      const date=button.dataset.expiryDay;
+      button.toggleAttribute('data-active-expiry',dates.has(date));
+      button.toggleAttribute('data-expiry-source',date===expiryMoveFrom);
+      button.setAttribute('aria-pressed',String(date===selected));
+      button.title=dates.has(date)?'Select legs expiring '+formattedExpiry(date):formattedExpiry(date);
+    }
   }
   function strategyAnchor() {
     const strikes=state.legs.map(leg=>numeric(leg.strike)).filter(value=>value>0);
@@ -731,10 +780,8 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
     $('strike-zoom').disabled=!domain;
     $('strike-zoom').setAttribute('aria-valuetext',rulerView.zoom+'×');
     $('ruler-reset').disabled=!domain;
-    const dates=activeExpirations();
-    renderActiveExpirations(dates);
+    renderExpiryStrip();
     renderFavorites();
-    $('expiry-mode').textContent=dates.size?'Per-leg dates':'';
     if (!domain) {
       $('strike-bar-legend').hidden=true;
       ruler.innerHTML = '<div class="options-ruler-empty">Enter an underlying price or add a position to set the strike range.</div>';
@@ -1357,7 +1404,7 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
     if(!(spot>0))return setMessage('Set an underlying reference price to load a starred trade.');
     cancel();
     cancelQuotes();
-    rollFrom=null;
+    rollFrom=expiryMoveFrom=null;
     const {template}=favorite,current=generation,originalKey=favoriteKey(),today=localDate();
     let legs,date,matched=0,chosenChains;
     if(!ownerToken){
@@ -1419,7 +1466,7 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
     const spot = numeric(state.price);
     if (!(spot > 0 && spot <= 1e6)) return setMessage('Enter the underlying reference price before applying a preset.');
     cancel();
-    rollFrom=null;
+    rollFrom=expiryMoveFrom=null;
     const first = state.expiry || manualExpiry(30);
     const second = expirations.find(date => date > first) || localDate(Date.parse(first+'T16:00:00Z')+DAY*30);
     let farChain = [];
@@ -1610,7 +1657,7 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
       renderVerticalSummary();
     }
     if(button.dataset.verticalAction==='refresh')void refreshChain({discover:!expirations.length});
-    if (expiryDay) selectExpiry(expiryDay);
+    if (expiryDay) selectExpiry(expiryDay,{moveGroup:true});
     if (scenarioView) {
       state.view = scenarioView;
       for (const control of root.querySelectorAll('[data-scenario-view]'))
@@ -1763,7 +1810,7 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
       }
       switchSymbol(next);
     }
-    if ((ob==='expiry'||ob==='manual-expiry') && event.type==='change') selectExpiry(el.value);
+    if ((ob==='expiry'||ob==='manual-expiry') && event.type==='change') selectExpiry(el.value,{moveGroup:ob==='manual-expiry'});
     if (['price','fee','package','width','iv','rate','dividend','shift','preset'].includes(ob) && state[ob] !== el.value) {
       state[ob] = el.value;
       if (ob==='price') {

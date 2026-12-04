@@ -361,11 +361,29 @@ test('the chart dock rolls same-expiry trades together and supports touch editin
   await expect(editor).toBeHidden();
   await expect(legDate(1)).toHaveValue(next);
   await expect(legDate(2)).toHaveValue(far);
-  await expect(dock.locator('[data-ob=expiry-mode]')).toHaveText('Per-leg dates');
+  await expect(dock.locator('[data-ob=expiry-mode]')).toHaveText('Pick a leg date');
   await expect(dock.locator('[data-active-expiry]')).toHaveCount(2);
   await choose(first).click();
   await expect(dock.locator('[data-ob=status]')).toContainText('4 contracts');
   await expect(legDate(1)).toHaveValue(next);
+  await expect(legDate(2)).toHaveValue(far);
+
+  await choose(next).click();
+  await expect(choose(next)).toHaveAttribute('aria-pressed','true');
+  await choose(far).click();
+  await expect(choose(far)).toHaveAttribute('data-expiry-source','');
+  await expect(choose(next)).toHaveAttribute('aria-pressed','false');
+  await choose(sparse).click();
+  await expect(dock.locator('[data-ob=status]')).toContainText('missing a matching contract');
+  await expect(legDate(2)).toHaveValue(far);
+  await choose(first).click();
+  await expect(legDate(2)).toHaveValue(first);
+  await expect(legDate(1)).toHaveValue(next);
+  await expect(dock.getByLabel('Leg 2 strike',{exact:true})).toHaveValue('105');
+  await expect(choose(first)).toHaveAttribute('aria-pressed','true');
+  await expect(dock.locator('[data-expiry-source]')).toHaveCount(0);
+  await choose(first).click();
+  await choose(far).click();
   await expect(legDate(2)).toHaveValue(far);
 
   const swipe=async offset=>{
@@ -542,10 +560,13 @@ test('repeats expiration colors by month and fits the date and year into the doc
   const dock=page.getByRole('complementary',{name:'Chart options builder'});
   const picker=dock.getByRole('group',{name:'Available expirations'});
   const dates=expirations.map(date=>picker.locator('[data-expiry-day="'+date+'"]'));
-  const colors=await Promise.all(dates.map(button=>button.evaluate(node=>getComputedStyle(node).color)));
+  const colors=await Promise.all(dates.map(button=>button.evaluate(node=>getComputedStyle(node).getPropertyValue('--expiry-color'))));
   expect(colors[0]).toBe(colors[1]);
   expect(colors[1]).not.toBe(colors[2]);
   expect(colors[0]).toBe(colors[3]);
+  const background=button=>button.evaluate(node=>getComputedStyle(node).backgroundColor);
+  expect(await background(dates[0])).not.toBe(await background(dates[1]));
+  await expect(dates[0]).toHaveCSS('color','rgb(16, 21, 29)');
   await expect(dates[0]).toContainText('Jan 8');
   await expect(dates[0]).toContainText('’27');
   await expect(picker.getByText('Jan 27',{exact:true})).toHaveCount(0);
@@ -555,7 +576,8 @@ test('repeats expiration colors by month and fits the date and year into the doc
   await dates[2].click();
   await expect(dates[2]).toHaveAttribute('aria-pressed','true');
   await expect(dock.getByLabel('Leg 1 expiry',{exact:true})).toHaveValue(expirations[2]);
-  await expect(dock.locator('[data-strike-leg="0"] small')).toHaveCSS('color',colors[2]);
+  const monthColor=await dates[2].evaluate(node=>getComputedStyle(node).backgroundColor);
+  await expect(dock.locator('[data-strike-leg="0"] small')).toHaveCSS('color',monthColor);
 });
 
 for(const mobile of [false,true]){
