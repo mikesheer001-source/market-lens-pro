@@ -479,6 +479,48 @@ test('the chart dock fills edited contracts from older prices and reports failed
   await expect(builder.locator('[data-ob=estimates]')).toContainText('Bid and ask quotes are required');
 });
 
+test('repeats expiration colors by month and fits the date and year into the dock buttons',async({page})=>{
+  const now=new Date('2026-12-04T15:00:00Z');
+  await page.clock.setFixedTime(now);
+  const expirations=['2027-01-08','2027-01-15','2027-02-19','2027-09-17'];
+  const quote={bid:2,ask:3,time:now.toISOString()};
+  const contract=expiry=>({symbol:'SPY'+expiry+'C100',root:'SPY',type:'call',expiry,strike:100,multiplier:100,quote});
+  await page.route('**/api/options/**',route=>{
+    const url=new URL(route.request().url());
+    if(url.pathname.endsWith('/device'))return route.fulfill({status:204});
+    if(url.pathname.endsWith('/expirations'))return route.fulfill({json:{
+      feed:'indicative',expirations,underlying:{value:100,time:quote.time,feed:'IEX'}
+    }});
+    if(url.pathname.endsWith('/chain'))return route.fulfill({json:{
+      feed:'indicative',contracts:[contract(url.searchParams.get('expiry'))]
+    }});
+    return route.fulfill({json:{feed:'indicative',quotes:Object.fromEntries(
+      expirations.map(expiry=>[contract(expiry).symbol,quote]))}});
+  });
+  await page.setViewportSize({width:390,height:844});
+  await page.goto('./#options-setup='+'b'.repeat(64));
+  await expect(page.locator('#options-builder [data-ob=status]')).toContainText('1 contracts');
+  await page.locator('.mobile-nav [data-tab="charts"]').click();
+  await page.locator('[data-action="chart-options-toggle"]').click();
+  const dock=page.getByRole('complementary',{name:'Chart options builder'});
+  const picker=dock.getByRole('group',{name:'Available expirations'});
+  const dates=expirations.map(date=>picker.locator('[data-expiry-day="'+date+'"]'));
+  const colors=await Promise.all(dates.map(button=>button.evaluate(node=>getComputedStyle(node).color)));
+  expect(colors[0]).toBe(colors[1]);
+  expect(colors[1]).not.toBe(colors[2]);
+  expect(colors[0]).toBe(colors[3]);
+  await expect(dates[0]).toContainText('Jan 8');
+  await expect(dates[0]).toContainText('’27');
+  await expect(picker.getByText('Jan 27',{exact:true})).toHaveCount(0);
+  expect(await picker.evaluate(node=>node.scrollWidth<=node.clientWidth)).toBe(true);
+
+  await dock.getByRole('button',{name:'Buy Call',exact:true}).click();
+  await dates[2].click();
+  await expect(dates[2]).toHaveAttribute('aria-pressed','true');
+  await expect(dock.getByLabel('Leg 1 expiry',{exact:true})).toHaveValue(expirations[2]);
+  await expect(dock.locator('[data-strike-leg="0"] small')).toHaveCSS('color',colors[2]);
+});
+
 for(const mobile of [false,true]){
   test('keeps dates beside the scenario slider and resizes the '+(mobile?'stacked':'side')+' options dock',async({page})=>{
     await page.setViewportSize(mobile?{width:390,height:844}:{width:1440,height:900});

@@ -25,7 +25,7 @@ const strikeBarDetails={
   off:'Strike bars hidden'
 };
 const FAVORITES_KEY = 'market-lens-options-favorites-v1';
-const EXPIRY_COLORS=['#72d5c5','#f3ba76','#b6a5f4','#f19bb8','#8abbf8','#c4d888','#eea48d','#aad2f0'];
+const EXPIRY_MONTH_COLORS=['#72d5c5','#f3ba76','#b6a5f4','#f19bb8','#8abbf8','#c4d888','#eea48d','#aad2f0'];
 const PENDING_KEY = 'market-lens-options-device-pending-v1';
 const devicePattern = /^[a-f0-9]{64}$/;
 export const optionsApprovalLink = () => new URLSearchParams(location.hash.slice(1)).get('options-setup');
@@ -57,6 +57,12 @@ const monthFormat = new Intl.DateTimeFormat('en-US',{month:'short',year:'2-digit
 const clamp = (value,min,max) => Math.max(min,Math.min(max,value));
 const strikeLabel = leg => shortPrice.format(leg.strike)+(leg.type==='call'?'C':'P');
 const listedLeg = leg => Boolean(leg.symbol||leg.resolveQuote);
+
+function expirationMonthColor(date) {
+  const year=Number(date?.slice(0,4)),month=Number(date?.slice(5,7));
+  if(!Number.isInteger(year)||!Number.isInteger(month)||month<1||month>12)return '';
+  return EXPIRY_MONTH_COLORS[(year*12+month-1)%EXPIRY_MONTH_COLORS.length];
+}
 
 function option(value, label = value, selected = false) {
   return '<option value="'+esc(value)+'"'+(selected?' selected':'')+'>'+esc(label)+'</option>';
@@ -546,7 +552,7 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
       return;
     }
     strip.dataset.layout=layout;
-    delete strip.dataset.colors;
+    delete strip.dataset.activeDates;
     const left = strip.scrollLeft, top = strip.scrollTop;
     const hadFocus = strip.contains(document.activeElement);
     const groups = new Map();
@@ -555,12 +561,18 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
       if (!groups.has(month)) groups.set(month,[]);
       groups.get(month).push(date);
     }
-    strip.innerHTML = groups.size ? [...groups.values()].map(dates =>
-      '<div class="options-month"><span>'+esc(monthFormat.format(new Date(dates[0]+'T00:00Z')))+'</span><div>'+
-      dates.map(date => '<button type="button" data-expiry-day="'+esc(date)+'" aria-label="'+esc(expiryFormat.format(new Date(date+'T00:00Z')))+
-        '" aria-pressed="'+(date===state.expiry)+'">'+esc(docked?expiryDayFormat.format(new Date(date+'T00:00Z')):Number(date.slice(-2)))+'</button>').join('')+'</div></div>').join('') :
+    strip.innerHTML = groups.size ? [...groups].map(([month,dates]) =>
+      '<div class="options-month" style="--expiry-color:'+expirationMonthColor(month)+'">'+
+      (docked?'':'<span class="options-month-title">'+esc(monthFormat.format(new Date(month+'-01T00:00Z')))+'</span>')+
+      '<div class="options-month-dates">'+dates.map(date=>{
+        const day=new Date(date+'T00:00Z');
+        const label=docked?'<span>'+esc(expiryDayFormat.format(day))+'</span><small class="options-month-year">’'+
+          esc(date.slice(2,4))+'</small>':Number(date.slice(-2));
+        return '<button type="button" data-expiry-day="'+esc(date)+'" aria-label="'+esc(expiryFormat.format(day))+
+          '" aria-pressed="'+(date===state.expiry)+'">'+label+'</button>';
+      }).join('')+'</div></div>').join('') :
       '<label class="field options-manual-expiry">Expiration date<input data-ob="manual-expiry" type="date" value="'+esc(state.expiry||tradeExpiry()||'')+'"></label>';
-    applyExpirationColors();
+    renderActiveExpirations();
     strip.scrollLeft = left;
     strip.scrollTop = top;
     renderVertical();
@@ -572,20 +584,17 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
       if (docked && (chip.top < bounds.top || chip.bottom > bounds.bottom)) strip.scrollTop += chip.top - bounds.top;
     }
   }
-  function expirationColors(){
-    const dates=[...new Set(state.legs.map(leg=>leg.expiry).filter(Boolean))].sort();
-    return new Map(dates.length>1?dates.map((date,i)=>[date,EXPIRY_COLORS[i]]):[]);
+  function activeExpirations(){
+    const dates=new Set(state.legs.map(leg=>leg.expiry).filter(Boolean));
+    return dates.size>1?dates:new Set();
   }
-  function applyExpirationColors(colors=expirationColors()){
+  function renderActiveExpirations(dates=activeExpirations()){
     const strip=$('expiry-strip');
-    const key=[...colors.keys()].join(',');
-    if(strip.dataset.colors===key)return;
-    strip.dataset.colors=key;
-    for(const button of strip.querySelectorAll('[data-expiry-day]')){
-      const color=colors.get(button.dataset.expiryDay);
-      button.style.setProperty('--expiry-color',color||'');
-      button.toggleAttribute('data-active-expiry',Boolean(color));
-    }
+    const key=[...dates].join(',');
+    if(strip.dataset.activeDates===key)return;
+    strip.dataset.activeDates=key;
+    for(const button of strip.querySelectorAll('[data-expiry-day]'))
+      button.toggleAttribute('data-active-expiry',dates.has(button.dataset.expiryDay));
   }
   function strategyAnchor() {
     const strikes=state.legs.map(leg=>numeric(leg.strike)).filter(value=>value>0);
@@ -621,9 +630,13 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
     }
   }
   const positionPct = (strike,{low,high}) => 7 + 86 * clamp((strike-low)/(high-low),0,1);
-  const strikeChip = (leg,i,side,color) => '<button type="button" class="options-strike-chip '+side+'" data-strike-leg="'+i+
-    '" data-strike-type="'+esc(leg.type)+'" aria-label="Move leg '+(i+1)+' strike, '+esc(strikeLabel(leg))+'" aria-haspopup="dialog" title="Hold to edit, or press Enter">'+
-    '<span data-flip="'+i+'">'+(side==='buy'?'B':'S')+' · </span><span>'+esc(strikeLabel(leg))+'</span><small'+(color?' style="--expiry-color:'+color+'"':'')+'>'+esc(leg.expiry?.slice(5) ?? '')+'</small></button>';
+  function strikeChip(leg,i,side) {
+    const color=expirationMonthColor(leg.expiry);
+    return '<button type="button" class="options-strike-chip '+side+'" data-strike-leg="'+i+
+      '" data-strike-type="'+esc(leg.type)+'" aria-label="Move leg '+(i+1)+' strike, '+esc(strikeLabel(leg))+'" aria-haspopup="dialog" title="Hold to edit, or press Enter">'+
+      '<span data-flip="'+i+'">'+(side==='buy'?'B':'S')+' · </span><span>'+esc(strikeLabel(leg))+'</span><small'+
+      (color?' style="--expiry-color:'+color+'"':'')+'>'+esc(leg.expiry?.slice(5) ?? '')+'</small></button>';
+  }
 
   function renderStrikeBars(domain) {
     const layer=$('strike-bars');
@@ -677,10 +690,10 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
     $('strike-zoom').disabled=!domain;
     $('strike-zoom').setAttribute('aria-valuetext',rulerView.zoom+'×');
     $('ruler-reset').disabled=!domain;
-    const colors=expirationColors();
-    applyExpirationColors(colors);
+    const dates=activeExpirations();
+    renderActiveExpirations(dates);
     renderFavorites();
-    $('expiry-mode').textContent=colors.size?'Per-leg dates':'';
+    $('expiry-mode').textContent=dates.size?'Per-leg dates':'';
     if (!domain) {
       $('strike-bar-legend').hidden=true;
       ruler.innerHTML = '<div class="options-ruler-empty">Enter an underlying price or add a position to set the strike range.</div>';
@@ -708,7 +721,7 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
       'preserveAspectRatio="none" role="img"></svg>';
     if(docked){
       const markers=visible.map(({leg,i})=>'<div class="options-dock-marker '+leg.side+'" style="--strike-x:'+
-        positionPct(Number(leg.strike),domain)+'%">'+strikeChip(leg,i,leg.side,colors.get(leg.expiry))+'</div>').join('');
+        positionPct(Number(leg.strike),domain)+'%">'+strikeChip(leg,i,leg.side)+'</div>').join('');
       ruler.innerHTML='<div class="options-dock-scale"'+panAttributes+'>'+bars+ticks+spotMarker+markers+groupHandle+'</div>';
     }else{
       const lanes = {buy:[],sell:[]};
@@ -723,7 +736,7 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
         if (lane < 0) lane = occupied.push([])-1;
         occupied[lane].push(center);
         markers[side].push('<div class="options-strike-marker" style="--strike-x:'+x+'%;--strike-lane:'+lane+'">'+
-          strikeChip(leg,i,side,colors.get(leg.expiry))+'</div>');
+          strikeChip(leg,i,side)+'</div>');
       }
       ruler.innerHTML = '<div class="options-strike-scale">'+
         '<div class="options-strike-lanes buy" style="--ruler-lanes:'+lanes.buy.length+'">'+markers.buy.join('')+'</div>'+
