@@ -82,6 +82,9 @@ async function initApp(){
   let syncText='';
   const sharedSettings=({tab,apiBaseUrl,workspaceSections,...rest}={})=>rest;
   const workspaceLayout=readWorkspaceLayout(localStorage);
+  const sidebarKey='market-lens-sidebar-collapsed-v1';
+  let sidebarCollapsed=false;
+  try{sidebarCollapsed=localStorage.getItem(sidebarKey)==='1';}catch{}
   let chartTools=readChartWorkspace(localStorage),refreshWorkspaceOverlays=null;
   let chartOptionsOpen=false,stopOptionsDockResize;
   const optionsDockSizeKey='market-lens-options-dock-size-v1';
@@ -791,6 +794,13 @@ async function initApp(){
   const isVisibleSymbol=symbol=>modeSymbol(symbol)&&(S.universeFilter!=='volatility'||VOLATILITY_UNIVERSE.includes(symbol));
   const medianUnmount=[];
   function destroyCharts(){stopOptionsDockResize?.();stopOptionsDockResize=null;readChartViewport=null;refreshWorkspaceOverlays=null;syncMedianChart=null;viewMedianDots=null;for(const stop of medianUnmount.splice(0))stop();if(chart){chart.remove();chart=null;}if(equityChart){equityChart.remove();equityChart=null;}if(leaderboardChart){leaderboardChart.remove();leaderboardChart=null;}if(tradeChart){tradeChart.remove();tradeChart=null;}}
+  function renderSidebarState(toggle){
+    const label=sidebarCollapsed?'Expand left sidebar':'Collapse left sidebar';
+    $('#left-sidebar').hidden=sidebarCollapsed;
+    toggle.setAttribute('aria-expanded',String(!sidebarCollapsed));
+    toggle.setAttribute('aria-label',label);
+    toggle.title=label;
+  }
   function shell(){
     const links=keys=>keys.map(key=>'<button class="nav-btn '+(S.tab===key?'active':'')+'" data-tab="'+key+
       '"'+(S.tab===key?' aria-current="page"':'')+'><span class="nav-icon" aria-hidden="true">'+chartIcon(tabIcons[key])+'</span>'+tabNames[key]+'</button>').join('');
@@ -802,7 +812,17 @@ async function initApp(){
         '<details class="mobile-more"><summary class="nav-btn '+(extra.includes(S.tab)?'active':'')+
         '">More <span aria-hidden="true">⌄</span></summary><div class="mobile-more-links">'+links(extra)+'</div></details></nav>';
     };
-    $('#app').innerHTML='<a href="#main" class="skip-link">Skip to workspace</a><div class="shell"><aside class="sidebar"><div class="brand"><div class="brand-mark" aria-hidden="true">ML</div><strong>Market Lens Pro</strong></div>'+nav()+'<details class="sidebar-bottom"><summary>Shared workspace</summary><p>Anyone using the site can view and edit shared data. No trades are sent.</p></details></aside><div class="workspace"><header class="topbar"><div class="top-left"><strong>Market Lens Pro</strong></div><div class="top-actions"><span class="source-badge" role="status">'+status()+'</span>'+(!hasLiveData()&&S.scan.status==='fallback'?button('Retry data','mode-live','small'):'')+'<button class="btn ghost" data-action="import">Import CSV</button></div></header>'+nav(true)+'<main id="main" class="main" tabindex="-1"></main></div></div><input id="csv-file" type="file" accept=".csv,text/csv" multiple hidden/>';
+    const sidebarToggle='<button type="button" class="btn sidebar-toggle" data-action="sidebar-toggle" aria-controls="left-sidebar">'+
+      chartIcon('<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M9 5v14"/><path class="sidebar-chevron" d="m16 9-3 3 3 3"/>')+'</button>';
+    $('#app').innerHTML='<a href="#main" class="skip-link">Skip to workspace</a><div class="shell">'+
+      '<aside id="left-sidebar" class="sidebar"><div class="brand"><div class="brand-mark" aria-hidden="true">ML</div><strong>Market Lens Pro</strong></div>'+
+      nav()+'<details class="sidebar-bottom"><summary>Shared workspace</summary><p>Anyone using the site can view and edit shared data. No trades are sent.</p></details></aside>'+
+      '<div class="workspace"><header class="topbar"><div class="top-left">'+sidebarToggle+'<strong>Market Lens Pro</strong></div>'+
+      '<div class="top-actions"><span class="source-badge" role="status">'+status()+'</span>'+
+      (!hasLiveData()&&S.scan.status==='fallback'?button('Retry data','mode-live','small'):'')+
+      '<button class="btn ghost" data-action="import">Import CSV</button></div></header>'+nav(true)+
+      '<main id="main" class="main" tabindex="-1"></main></div></div><input id="csv-file" type="file" accept=".csv,text/csv" multiple hidden/>';
+    renderSidebarState($('[data-action="sidebar-toggle"]'));
   }
   const head=(name,desc,tools='')=>'<div class="headrow"><div><h1>'+name+'</h1><p class="subtle">'+desc+'</p></div><div class="flex">'+tools+'</div></div>';
   const button=(label,action,variant='')=>'<button type="button" class="btn '+variant+'" data-action="'+action+'">'+label+'</button>';
@@ -1614,8 +1634,7 @@ async function initApp(){
     dialog.showModal();
   }
   function optionWorkspaceStatus(){
-    const snapshot=optionsBuilder.chartPositions(),levels=chartOptionLevels(snapshot,S.symbol);
-    if(snapshot.symbol!==S.symbol)return 'Builder: '+snapshot.symbol+' · no strikes for '+S.symbol;
+    const levels=chartOptionLevels(optionsBuilder.chartPositions(S.symbol),S.symbol);
     return levels.length?levels.length+' strike level'+(levels.length===1?'':'s')+' · positions, not quotes':'No valid strikes for '+S.symbol;
   }
   function alertWorkspaceStatus(){
@@ -2347,11 +2366,12 @@ async function initApp(){
       '<button type="button" class="workspace-drag-handle" data-workspace-drag="'+key+'" aria-label="Move '+esc(title)+' panel" title="Drag to reorder, or use Up and Down arrow keys">⠿</button></summary>';
   }
   function mountOptionsIn(parent){
+    const chartContext=S.tab==='charts'?{symbol:S.symbol,price:chartBars().at(-1)?.close}:null;
     if(!retainedOptionsHost){
       retainedOptionsHost=document.createElement('section');retainedOptionsHost.id='options-builder';
-      parent.append(retainedOptionsHost);optionsBuilder.mount(retainedOptionsHost,S.apiBaseUrl);
+      parent.append(retainedOptionsHost);optionsBuilder.mount(retainedOptionsHost,S.apiBaseUrl,chartContext);
     }else parent.append(retainedOptionsHost);
-    optionsBuilder.setDocked(parent.id==='chart-options-dock',S.symbol);
+    optionsBuilder.setContext(parent.id==='chart-options-dock',chartContext);
   }
   function mountBacktestCharts(){
     if(!equityChart&&(S.portfolioMode?activePortfolioResult()?.curve?.length:S.result?.curve?.length))mountEquity();
@@ -2757,7 +2777,7 @@ async function initApp(){
     };
     refreshWorkspaceOverlays=()=>{
       if(!el.isConnected)return;
-      const snapshot=optionsBuilder.chartPositions();
+      const snapshot=optionsBuilder.chartPositions(S.symbol);
       const alerts=chartTools.alertLevels?chartAlertLevels(S.alerts,S.symbol):[];
       const strikes=chartTools.strikes?chartOptionLevels(snapshot,S.symbol):[];
       const now=Date.now();
@@ -3795,6 +3815,11 @@ async function initApp(){
       if(resetPriceScale(chart)){if(S.chart.duplicatePricePane)chart.priceScale('right',1).applyOptions({autoScale:true});$('#chart-axis-hint').textContent='Price scale reset';}
     },
     'duplicate-price-chart':()=>{preserveChartViewport();S.chart.duplicatePricePane=!S.chart.duplicatePricePane;render();$('[data-action="duplicate-price-chart"]')?.closest('details')?.querySelector('summary')?.focus({preventScroll:true});},
+    'sidebar-toggle':toggle=>{
+      sidebarCollapsed=!sidebarCollapsed;
+      renderSidebarState(toggle);
+      try{localStorage.setItem(sidebarKey,sidebarCollapsed?'1':'0');}catch{}
+    },
     'chart-options-toggle':()=>{
       preserveChartViewport();
       chartOptionsOpen=!chartOptionsOpen;

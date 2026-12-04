@@ -130,6 +130,7 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
   let quoteRequest, quoteTimer, quoteError = '';
   let message = '', spotSource = '', drag, rollFrom, resize, groupAnchor = null;
   let docked = false, legEditor = null;
+  const drafts=new Map();
   const chains=new Map(),chainCoverage=new Map(),receivedCoverage=new WeakMap();
   const rulerView={center:null,zoom:1,baseSpan:null};
   let rulerLoading,rulerTimer,strikeGesture=0;
@@ -157,13 +158,17 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
   const scenarioInputs=()=>({time:state.time,iv:numeric(state.iv),shift:numeric(state.shift),
     rate:numeric(state.rate),dividend:numeric(state.dividend)});
   // Share the position and scenario inputs with the chart's payoff curve.
-  const chartPositions=()=>({symbol:state.symbol,feed,quoteMethod:state.quoteMethod,fee:numeric(state.fee),
-    packagePremium:numeric(state.package),scenario:scenarioInputs(),legs:state.legs.map(({strike,side,type,expiry,quantity,entry,
-      multiplier,root,symbol,quote,awaitingEntry,manualEntry,entryMethod})=>({strike:numeric(strike),side,type,expiry,
-      quantity:numeric(quantity),entry:numeric(entry),multiplier:numeric(multiplier),root,symbol,
-      awaitingEntry:Boolean(awaitingEntry&&!manualEntry),entryMethod:entryMethod??null,
-      quote:quote?{bid:numeric(quote.bid),ask:numeric(quote.ask),time:quote.time??null,
-        last:numeric(quote.last),tradeTime:quote.tradeTime??null,iv:numeric(quote.iv)}:null}))});
+  function chartPositions(symbol=state.symbol){
+    const draft=symbol===state.symbol?state:drafts.get(symbol);
+    return {symbol,feed,quoteMethod:state.quoteMethod,fee:numeric(state.fee),
+      packagePremium:numeric(draft?.package),scenario:scenarioInputs(),legs:(draft?.legs??[]).map(leg=>({
+        strike:numeric(leg.strike),side:leg.side,type:leg.type,expiry:leg.expiry,quantity:numeric(leg.quantity),
+        entry:numeric(leg.entry),multiplier:numeric(leg.multiplier),root:leg.root,symbol:leg.symbol,
+        awaitingEntry:Boolean(leg.awaitingEntry&&!leg.manualEntry),entryMethod:leg.entryMethod??null,
+        quote:leg.quote?{bid:numeric(leg.quote.bid),ask:numeric(leg.quote.ask),time:leg.quote.time??null,
+          last:numeric(leg.quote.last),tradeTime:leg.quote.tradeTime??null,iv:numeric(leg.quote.iv)}:null
+      }))};
+  }
   let lastChartPositions='';
   function publishChartPositions(){
     const snapshot=chartPositions(),key=JSON.stringify(snapshot);
@@ -210,8 +215,44 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
     chainCoverage.clear();
     rollFrom = null;
     expirations = [];
-    state.legs = state.legs.map(leg => ({...leg,quote:null}));
     nextPoll = 0;
+  }
+  function switchSymbol(symbol,chartPrice){
+    if(symbol===state.symbol)return;
+    if(state.legs.length||state.package!==''||spotSource==='Manual reference'){
+      drafts.set(state.symbol,{legs:state.legs,package:state.package,price:state.price,
+        expiry:state.expiry,spotSource,groupAnchor,loadedFavorite});
+    }
+    resetQuotes();
+    legEditor?.request?.abort();
+    legEditor=null;
+    const draft=drafts.get(symbol);
+    drafts.delete(symbol);
+    const hasChartPrice=Number.isFinite(chartPrice)&&chartPrice>0;
+    state.symbol=symbol;
+    state.price=draft?.price||(hasChartPrice?String(chartPrice):'');
+    spotSource=draft?.price?draft.spotSource:hasChartPrice?'Chart Lab close':'';
+    state.expiry=draft?.expiry??'';
+    state.legs=draft?.legs??[];
+    state.package=draft?.package??'';
+    groupAnchor=draft?.groupAnchor??null;
+    loadedFavorite=draft?.loadedFavorite??null;
+    Object.assign(state.vertical,{strike1:'',strike2:'',entry1:'',entry2:'',
+      manualEntry1:false,manualEntry2:false,expiry:''});
+    resetRuler();
+    setMessage('');
+    if(!active())return;
+    $('leg-editor').close();
+    $('symbol').value=state.symbol;
+    $('price').value=state.price;
+    $('spot-source').textContent=spotSource;
+    $('package').value=state.package;
+    renderExpiry();
+    renderLegs();
+    renderQuoteViews();
+    renderRuler();
+    if(ownerToken)void refreshChain({discover:true});
+    else setMessage('Use your quote link to load Alpaca prices.');
   }
   async function approveBrowser(code) {
     if (!devicePattern.test(code)) return setMessage('This setup link is invalid.');
@@ -339,7 +380,7 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
         if (current !== generation) return;
         expirations = data.expirations || [];
         state.expiry = expirations.includes(state.expiry) ? state.expiry : expirations[0] || '';
-        if (data.underlying?.value) {
+        if (data.underlying?.value && spotSource!=='Manual reference') {
           state.price = String(data.underlying.value);
           $('price').value = state.price;
           $('spot-source').textContent = spotSource = data.underlying.feed+' · '+quoteTimestamp({time:data.underlying.time});
@@ -618,7 +659,7 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
     rulerView.center=null;
     rulerView.baseSpan=null;
     rulerView.zoom=1;
-    $('strike-zoom').value=1;
+    if(root)$('strike-zoom').value=1;
   }
   function lockRulerScale({low,high}){
     rulerView.baseSpan??=(high-low)*rulerView.zoom;
@@ -1633,6 +1674,9 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
       state.legs.forEach((leg,i)=>{
         if(!leg.manualEntry&&(leg.symbol||leg.awaitingEntry))setAutomaticEntry(leg,i);
       });
+      for(const {legs} of drafts.values())
+        for(const leg of legs)
+          if(!leg.manualEntry&&(leg.symbol||leg.awaitingEntry))setAutomaticEntry(leg);
       renderQuoteViews();
       queueQuotes();
       return;
@@ -1709,6 +1753,7 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
       return;
     }
     if (ob==='symbol' && event.type==='change') {
+      if(el.readOnly){el.value=state.symbol;return;}
       const next = el.value.toUpperCase().trim();
       el.value = next;
       if (next === state.symbol) return;
@@ -1716,21 +1761,7 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
         el.value = state.symbol;
         return setMessage('Enter a valid U.S. ticker.');
       }
-      state.symbol = next;
-      resetRuler();
-      state.vertical.strike1='';state.vertical.strike2='';
-      state.vertical.entry1='';state.vertical.entry2='';state.vertical.expiry='';
-      groupAnchor=null;
-      state.price = $('price').value = '';
-      $('spot-source').textContent = spotSource = '';
-      state.expiry = '';
-      state.legs = [];
-      state.package = $('package').value = '';
-      resetQuotes();
-      renderExpiry();
-      renderChain();
-      updatePositions();
-      if (ownerToken) void refreshChain({discover:true});
+      switchSymbol(next);
     }
     if ((ob==='expiry'||ob==='manual-expiry') && event.type==='change') selectExpiry(el.value);
     if (['price','fee','package','width','iv','rate','dividend','shift','preset'].includes(ob) && state[ob] !== el.value) {
@@ -1757,7 +1788,8 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
       refreshMarks();
     }
   }
-  function mount(host, worker) {
+  function mount(host, worker, chart) {
+    if(chart)switchSymbol(chart.symbol,chart.price);
     docked = host.parentElement?.id==='chart-options-dock';
     root = host;
     host.dataset.worker = worker;
@@ -1913,16 +1945,19 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
     if(docked && toolbar.parentElement!==setup)setup.append(toolbar);
     if(!docked && toolbar.parentElement===setup)setup.before(toolbar);
   }
-  return {mount,chartPositions,setDocked(enabled,symbol){
+  return {mount,chartPositions,setContext(enabled,chart){
     if(!active())return;
-    if(docked!==enabled){
+    const layoutChanged=docked!==enabled;
+    if(layoutChanged){
       docked=enabled;endGesture();
-      positionDockControls();renderExpiry();renderRuler();refreshMarks();
+      positionDockControls();
     }
-    if(docked&&!state.legs.length&&state.symbol!==symbol){
-      const ticker=$('symbol');
-      ticker.value=symbol;
-      control({target:ticker,type:'change'});
+    const ticker=$('symbol');
+    ticker.readOnly=Boolean(chart);
+    ticker.title=chart?'Follows the Chart Lab ticker':'';
+    if(chart&&state.symbol!==chart.symbol)switchSymbol(chart.symbol,chart.price);
+    else if(layoutChanged){
+      renderExpiry();renderRuler();refreshMarks();
     }
   },openApproval() {
     const code = optionsApprovalLink();

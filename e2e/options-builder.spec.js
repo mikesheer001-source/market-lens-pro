@@ -19,6 +19,43 @@ test('manual options builder computes a vertical spread and keeps it while switc
   await expect(builder.getByText('$150.00 debit')).toBeVisible();
 });
 
+test('follows the Chart Lab ticker and restores each ticker’s own trade',async({page})=>{
+  await page.goto('./');
+  await page.getByRole('navigation',{name:'Primary navigation'}).getByRole('button',{name:'Chart Lab'}).click();
+  const toggle=page.locator('[data-action="chart-options-toggle"]');
+  await toggle.click();
+  const dock=page.locator('#chart-options-dock');
+  const ticker=dock.locator('[data-ob="symbol"]');
+  const count=dock.locator('[data-ob="position-count"]');
+  const addLeg=async(strike,premium)=>{
+    await dock.getByRole('button',{name:'Buy Call',exact:true}).click();
+    await dock.getByLabel('Leg 1 strike',{exact:true}).fill(strike);
+    await dock.getByLabel('Leg 1 entry',{exact:true}).fill(premium);
+  };
+  const choose=async symbol=>{
+    await page.getByRole('button',{name:/Change symbol,/}).click();
+    await page.locator('#chart-symbol-all').getByRole('button',{name:symbol,exact:true}).click();
+  };
+  await addLeg('100','2.5');
+  await choose('NVDA');
+  await expect(ticker).toHaveValue('NVDA');
+  await expect(ticker).toHaveAttribute('readonly','');
+  await expect(count).toHaveText('0');
+  await expect(page.locator('#options-pnl-readout')).toContainText('Add an Options Builder position for NVDA');
+  await addLeg('150','4.2');
+
+  await toggle.click();
+  await choose('SPY');
+  await expect(page.locator('#price-chart')).toHaveAttribute('data-options-payoff-mode','expiry');
+  await toggle.click();
+  await expect(ticker).toHaveValue('SPY');
+  await expect(dock.getByLabel('Leg 1 strike',{exact:true})).toHaveValue('100');
+  await expect(dock.getByLabel('Leg 1 entry',{exact:true})).toHaveValue('2.5');
+  await choose('NVDA');
+  await expect(dock.getByLabel('Leg 1 strike',{exact:true})).toHaveValue('150');
+  await expect(dock.getByLabel('Leg 1 entry',{exact:true})).toHaveValue('4.2');
+});
+
 test('the private setup link approves this browser and reloads quotes automatically', async ({page}) => {
   const expiry=new Date(Date.now()+21*86_400_000).toISOString().slice(0,10);
   const symbol='SPY'+expiry.slice(2).replaceAll('-','')+'C00500000';

@@ -1,5 +1,36 @@
 import {test,expect} from './market-fixture.js';
 
+test('collapses the left sidebar without replacing the chart and remembers the layout',async({page})=>{
+  await page.setViewportSize({width:1200,height:900});
+  await page.goto('./');
+  const nav=page.getByRole('navigation',{name:'Primary navigation'});
+  await nav.getByRole('button',{name:'Chart Lab'}).click();
+  const chart=page.locator('#price-chart');
+  await expect(chart.locator('canvas').first()).toBeVisible();
+  const chartNode=await chart.elementHandle();
+  const openWidth=(await chart.boundingBox()).width;
+  const toggle=page.getByRole('button',{name:'Collapse left sidebar'});
+  await expect(toggle).toHaveAttribute('aria-expanded','true');
+  await toggle.press('Enter');
+  const expand=page.getByRole('button',{name:'Expand left sidebar'});
+  await expect(expand).toBeFocused();
+  await expect(expand).toHaveAttribute('aria-expanded','false');
+  await expect(nav).toBeHidden();
+  await expect.poll(async()=>(await chart.boundingBox()).width).toBeGreaterThan(openWidth+100);
+  expect(await chartNode.evaluate(node=>node.isConnected)).toBe(true);
+
+  await page.reload();
+  await expect(expand).toBeVisible();
+  await expect(nav).toBeHidden();
+  await page.setViewportSize({width:390,height:844});
+  await expect(expand).toBeHidden();
+  await expect(page.getByRole('navigation',{name:'Mobile navigation'})).toBeVisible();
+  await page.setViewportSize({width:1200,height:900});
+  await expand.click();
+  await expect(nav).toBeVisible();
+  await expect(toggle).toHaveAttribute('aria-expanded','true');
+});
+
 for(const width of [1440,1024,768,390]){
  test('trading workspace respects viewport grid at '+width+'px',async ({page})=>{
    const errors=[];page.on('pageerror',e=>errors.push(e.message));
