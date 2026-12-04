@@ -392,7 +392,7 @@ test('dragging the group price handle shifts all manual legs together without ch
   await expect.poll(async()=>Number(await a.inputValue())).toBeLessThan(shifted);
 });
 
-test('the chart dock resolves edited contracts and clears stale or failed live quotes on both panels',async({page})=>{
+test('the chart dock fills edited contracts from older prices and reports failed quotes on both panels',async({page})=>{
   await page.clock.install();
   const now=Date.now();
   const expiry=new Date(now+21*86_400_000).toISOString().slice(0,10);
@@ -414,8 +414,8 @@ test('the chart dock resolves edited contracts and clears stale or failed live q
     requests.push(...symbols);
     if(deny)return route.fulfill({status:502,json:{error:'Alpaca indicative quotes unavailable.'}});
     const quotes=Object.fromEntries(symbols.map(symbol=>[symbol,{
-      bid:5,ask:6,time:symbol===contracts[2].symbol&&!recovered?new Date(now-61*60_000).toISOString():new Date(now-55*60_000).toISOString(),
-      ...(hasLast?{last:5.25,tradeTime:new Date(now-30*60_000).toISOString()}:{})
+      ...(symbol!==contracts[2].symbol||recovered?{bid:5,ask:6,time:new Date(now-3*86_400_000).toISOString()}:{}),
+      ...(hasLast?{last:5.25,tradeTime:new Date(now-4*86_400_000).toISOString()}:{})
     }]));
     return route.fulfill({json:{feed:'indicative',quotes}});
   });
@@ -432,18 +432,18 @@ test('the chart dock resolves edited contracts and clears stale or failed live q
   await dock.getByLabel('Leg 1 strike',{exact:true}).fill('103');
   await dock.getByLabel('Leg 1 strike',{exact:true}).press('Tab');
   await expect.poll(()=>requests.includes(contracts[2].symbol)).toBe(true);
-  await expect(cell).toHaveText('No recent quote');
+  await expect(cell).toHaveText('No quote');
   await expect(builder.getByLabel('Leg 1 entry')).toHaveValue('');
-  await expect(builder.locator('[data-ob=quote-status]')).toContainText('Recent indicative quotes unavailable');
+  await expect(builder.locator('[data-ob=quote-status]')).toContainText('Indicative options prices unavailable');
   const readout=page.locator('#options-pnl-readout');
-  await expect(readout).toHaveText('Waiting for a recent options quote. The entry premium fills automatically.');
+  await expect(readout).toHaveText('Waiting for an options price. The entry premium fills automatically.');
 
   hasLast=true;
   await page.clock.fastForward(21_000);
   await expect(cell).toContainText('Entry estimated from Last');
   await expect(builder.getByLabel('Leg 1 entry')).toHaveValue('5.25');
   await expect(readout).toContainText('Last entry estimate');
-  await expect(readout).toContainText('Recent bid/ask quotes are required');
+  await expect(readout).toContainText('Bid/ask quotes are required');
 
   await page.locator('.sidebar [data-tab="options"]').click();
   await expect(builder.getByLabel('Leg 1 strike',{exact:true})).toHaveValue('103');
@@ -453,13 +453,14 @@ test('the chart dock resolves edited contracts and clears stale or failed live q
   await page.clock.fastForward(21_000);
   await expect(cell).toContainText('$5.00 / $6.00');
   await expect(builder.getByLabel('Leg 1 entry')).toHaveValue('5.5');
+  await expect(builder.getByRole('img',{name:'Profit and loss versus underlying price'})).toBeVisible();
 
   deny=true;
   await page.clock.fastForward(21_000);
-  await expect(cell).toHaveText('No recent quote');
+  await expect(cell).toHaveText('No quote');
   await expect(builder.locator('[data-ob=quote-status]')).toContainText('Alpaca indicative quotes unavailable');
   await expect(builder.getByLabel('Leg 1 entry')).toHaveValue('5.5');
-  await expect(builder.locator('[data-ob=estimates]')).toContainText('Recent bid and ask quotes are required');
+  await expect(builder.locator('[data-ob=estimates]')).toContainText('Bid and ask quotes are required');
 });
 
 for(const mobile of [false,true]){

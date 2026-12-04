@@ -1,10 +1,9 @@
 import {optionQuotePrice} from './options-quote-pricing.js';
-import {OPTIONS_QUOTE_MAX_AGE_MS} from './options-api.js';
 import {expirationTime,expiryStats,initialDebit} from './options-payoff.js';
 const numeric=value=>value===''||value==null?null:Number(value);
 const invalid=reason=>({valid:false,reason});
 /** Exact two-leg expiration risk for a same-expiry, same-type, 1:1 vertical spread. */
-export function verticalSpreadMetrics(legs,fee=0,now=Date.now(),maxQuoteAgeMs=OPTIONS_QUOTE_MAX_AGE_MS,method='mid'){
+export function verticalSpreadMetrics(legs,fee=0,now=Date.now(),method='mid'){
   if(!Array.isArray(legs)||legs.length!==2)return invalid('A vertical spread needs exactly two option legs.');
   const normalized=legs.map(leg=>({...leg,strike:numeric(leg.strike),quantity:numeric(leg.quantity),
     entry:numeric(leg.entry),multiplier:numeric(leg.multiplier)??100}));
@@ -24,9 +23,9 @@ export function verticalSpreadMetrics(legs,fee=0,now=Date.now(),maxQuoteAgeMs=OP
     return invalid('Both legs must have the same valid whole-number contract quantity.');
   if(normalized.some(leg=>!Number.isFinite(leg.entry)||leg.entry<0||leg.entry>1e6))
     return invalid('Enter a valid non-negative premium for each leg.');
-  const quotes=normalized.map(leg=>leg.symbol&&optionQuotePrice(leg.quote,method,leg.side,{now,maxAgeMs:maxQuoteAgeMs}));
-  if(!quotes.every(Boolean))return invalid(method==='last'?'Recent last trades are required for both listed contracts.':
-    'Recent bid/ask quotes are required for both listed contracts.');
+  const quotes=normalized.map(leg=>leg.symbol&&optionQuotePrice(leg.quote,method,leg.side,{now}));
+  if(!quotes.every(Boolean))return invalid(method==='last'?'Last trade prices are required for both listed contracts.':
+    'Bid/ask quotes are required for both listed contracts.');
   if(!Number.isFinite(fee)||fee<0||fee>10000)return invalid('Enter a valid fee per contract.');
   const netEntry=initialDebit(normalized,fee),stats=expiryStats(normalized,netEntry);
   const maxProfit=stats.high,maxLoss=Math.max(0,-stats.low);

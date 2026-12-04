@@ -34,15 +34,17 @@ test('fees and contract quantity are included in exact spread risk',()=>{
  assert.ok(Math.abs(r.netEntry-303.9)<1e-9);assert.ok(Math.abs(r.maxProfit-1196.1)<1e-9);
  assert.ok(Math.abs(r.maxLoss-303.9)<1e-9);assert.ok(Math.abs(r.breakevens[0]-101.013)<1e-9);
 });
-test('rejects mismatched, naked, stale or unquoted vertical legs',()=>{
+test('accepts older quotes and rejects mismatched, naked or unquoted vertical legs',()=>{
  const legs=callDebit();
  assert.match(verticalSpreadMetrics([legs[0]],0,now).reason,/exactly two/);
  assert.match(verticalSpreadMetrics(legs.map(x=>({...x,side:'buy'})),0,now).reason,/one buy/);
  assert.match(verticalSpreadMetrics(legs.map((x,i)=>({...x,expiry:i?'2026-12-19':expiry})),0,now).reason,/expiration/);
  assert.match(verticalSpreadMetrics(legs.map((x,i)=>({...x,type:i?'put':'call'})),0,now).reason,/same option type/);
  assert.match(verticalSpreadMetrics(legs.map((x,i)=>({...x,quantity:i?2:1})),0,now).reason,/same valid whole-number/);
- assert.match(verticalSpreadMetrics(legs.map(x=>({...x,quote:null})),0,now).reason,/Recent bid/);
- assert.match(verticalSpreadMetrics(legs.map(x=>({...x,quote:quote(1,2)})),0,now+3_600_001).reason,/Recent bid/);
+ assert.match(verticalSpreadMetrics(legs.map(x=>({...x,quote:null})),0,now).reason,/Bid\/ask/);
+ const older=verticalSpreadMetrics(legs,0,now+3*86_400_000);
+ assert.equal(older.valid,true);
+ assert.equal(older.quoteTime,now);
  assert.match(verticalSpreadMetrics(legs,-1,now).reason,/valid fee/);
 });
 test('accepts live midpoint premiums and rejects invalid entry assumptions',()=>{

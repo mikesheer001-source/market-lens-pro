@@ -44,12 +44,16 @@ test('net package premium is respected instead of per-leg entry premiums',()=>{
   assert.equal(result.markPnl,50);
 });
 
-test('requires fresh live bid/ask quotes for every leg and rejects stale or missing quotes',()=>{
+test('uses older bid/ask quotes and rejects missing or invalid prices',()=>{
   const selected=position();
   selected.legs[1].quote=null;
   assert.equal(chartOptionsPnl(selected,'SPY',bars,now).status,'missing-live-quotes');
-  selected.legs[1].quote=quote(1,2,now-3_600_001);
-  assert.equal(chartOptionsPnl(selected,'SPY',bars,now).status,'stale-live-quotes');
+  const olderQuoteTime=now-3*86_400_000;
+  selected.legs[1].quote=quote(1,2,olderQuoteTime);
+  const result=chartOptionsPnl(selected,'SPY',bars,now);
+  assert.equal(result.status,'ready');
+  assert.equal(result.quoteTime,olderQuoteTime);
+  assert.equal(result.markPnl,-100);
   selected.legs[1].quote=quote(1,2,now);
   selected.legs[1].quote.bid=3;
   assert.equal(chartOptionsPnl(selected,'SPY',bars,now).status,'missing-live-quotes');
@@ -78,14 +82,14 @@ test('rejects wrong-symbol, empty, invalid-premium and expired positions',()=>{
   assert.equal(chartOptionsPnl(selected,'SPY',bars,now).status,'expired');
 });
 
-test('sideways expiry payoff uses entry prices and keeps working when the live mark is stale',()=>{
+test('sideways expiry payoff uses entry prices and keeps working when a closing quote is unavailable',()=>{
   const snapshot=position();
-  snapshot.legs[1].quote=quote(1,2,now-3_600_001);
+  snapshot.legs[1].quote=null;
   const curve=chartOptionsPayoff(snapshot,'SPY',now);
   assert.equal(curve.mode,'expiry');
   assert.deepEqual(curve.breakevens,[101]);
   assert.deepEqual([99,101,110].map(curve.pnlAt),[-100,0,400]);
-  assert.equal(chartOptionsPnl(snapshot,'SPY',bars,now).status,'stale-live-quotes');
+  assert.equal(chartOptionsPnl(snapshot,'SPY',bars,now).status,'missing-live-quotes');
 });
 
 test('the scenario date reprices the chart curve and supports mixed expirations',()=>{
@@ -169,6 +173,8 @@ test('mid, last and market marks use the correct prices and independent timestam
   const last=chartOptionsPnl(snapshot,'SPY',bars,now);
   assert.equal(last.markPnl,70);
   assert.equal(last.quoteTime,now-15000);
-  snapshot.legs[1].quote.tradeTime=now-3_600_001;
-  assert.equal(chartOptionsPnl(snapshot,'SPY',bars,now).status,'stale-live-quotes');
+  snapshot.legs[1].quote.tradeTime=now-3*86_400_000;
+  assert.equal(chartOptionsPnl(snapshot,'SPY',bars,now).quoteTime,snapshot.legs[1].quote.tradeTime);
+  snapshot.legs[1].quote.tradeTime=now+61_000;
+  assert.equal(chartOptionsPnl(snapshot,'SPY',bars,now).status,'missing-live-quotes');
 });

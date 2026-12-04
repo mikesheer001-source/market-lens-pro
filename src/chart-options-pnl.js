@@ -1,5 +1,4 @@
 import {OPTION_QUOTE_METHODS,optionQuotePrice,AWAITING_OPTION_ENTRY} from './options-quote-pricing.js';
-import {OPTIONS_QUOTE_MAX_AGE_MS} from './options-api.js';
 import {expirationTime,expiryPnl,expiryStats,initialDebit,optionsScenarioDate,scenarioPnl} from './options-payoff.js';
 
 const numeric=value=>value===''||value==null?null:Number(value);
@@ -80,23 +79,17 @@ export function chartOptionsPayoff(snapshot,symbol,now=Date.now()){
   return {available:true,tailDirection,cappedMagnitude,mode:exact?'expiry':'modeled',date,expiry,pnlAt,breakevens,knots,usesLastEntry};
 }
 
-/** Quote-verified expiration payoff and current bid/ask liquidation P&L. */
-export function chartOptionsPnl(snapshot,symbol,bars,now=Date.now(),maxQuoteAgeMs=OPTIONS_QUOTE_MAX_AGE_MS){
+/** Quote-verified expiration payoff and P&L based on the latest available option prices. */
+export function chartOptionsPnl(snapshot,symbol,bars,now=Date.now()){
   const inputs=positionInputs(snapshot,symbol);
   if(!inputs.legs)return inputs;
   const {legs}=inputs;
   const method=Object.hasOwn(OPTION_QUOTE_METHODS,snapshot.quoteMethod)?snapshot.quoteMethod:'market';
   const marks=[];
   for(const leg of legs){
-    const settings={closing:true,now,maxAgeMs:maxQuoteAgeMs};
-    const mark=leg.symbol&&optionQuotePrice(leg.quote,method,leg.side,settings);
-    if(!mark){
-      if(leg.symbol&&optionQuotePrice(leg.quote,method,leg.side,{...settings,maxAgeMs:Infinity}))
-        return unavailable('stale-live-quotes','An option '+(method==='last'?'trade print':'quote')+
-          ' is older than one hour. Quotes refresh automatically.');
-      return unavailable('missing-live-quotes',method==='last'?'Recent last trades are required for every option leg.':
-        'Recent bid/ask quotes are required for every option leg.');
-    }
+    const mark=leg.symbol&&optionQuotePrice(leg.quote,method,leg.side,{closing:true,now});
+    if(!mark)return unavailable('missing-live-quotes',method==='last'?'Last trade prices are required for every option leg.':
+      'Bid/ask quotes are required for every option leg.');
     marks.push(mark);
   }
   const debit=positionDebit(inputs);

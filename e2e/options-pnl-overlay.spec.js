@@ -53,7 +53,7 @@ test('anchors the sideways payoff to the scenario date and keeps the dot at the 
   });
   const expiry='2026-12-19';
   const unquotedExpiry='2026-12-26';
-  const quoteTime=new Date(now.getTime()-55*60_000).toISOString();
+  const quoteTime=new Date(now.getTime()-3*86_400_000).toISOString();
   const symbols=['SPY'+expiry+'C100','SPY'+expiry+'C105'];
   const bars=[99,102,110].map((close,index)=>({
     t:new Date(Date.UTC(2026,10,24+index,21)).toISOString(),
@@ -121,7 +121,7 @@ test('anchors the sideways payoff to the scenario date and keeps the dot at the 
   await workspaceBuilder.getByLabel('Leg 2 entry').fill('1.5');
   await expect(page.locator('#price-chart')).toHaveAttribute('data-options-pnl-status','missing-live-quotes');
   await expect(page.locator('#price-chart')).toHaveAttribute('data-options-payoff-mode','modeled');
-  await expect(page.locator('#options-pnl-readout')).toContainText('Recent bid/ask quotes');
+  await expect(page.locator('#options-pnl-readout')).toContainText('Bid/ask quotes');
   await workspaceBuilder.getByLabel('Leg 2 expiry').fill(expiry);
   await expect(page.locator('#price-chart')).toHaveAttribute('data-options-pnl-status','ready');
   const dockToggle=page.locator('#chart-lab-panel').getByRole('button',{name:'Options Builder',exact:true});

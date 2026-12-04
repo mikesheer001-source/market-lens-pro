@@ -1,6 +1,5 @@
 import {DEFAULT_ALPACA_WORKER} from './live-history.js';
 
-export const OPTIONS_QUOTE_MAX_AGE_MS = 60 * 60_000;
 export const OPTIONS_DEVICE_KEY = 'market-lens-options-device-v1';
 export function getOptionsDevice(key=OPTIONS_DEVICE_KEY) {
   try {
