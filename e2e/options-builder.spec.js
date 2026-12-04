@@ -574,7 +574,7 @@ test('stars and reloads a calendar near its saved deltas, then pans, zooms and s
 test('zoom spaces fixed price ticks and loads farther strikes for the dock grabber',async({page})=>{
   const expiry=new Date(Date.now()+21*86_400_000).toISOString().slice(0,10);
   const time=new Date().toISOString();
-  const rows=Array.from({length:17},(_,i)=>60+i*5).map(strike=>({
+  const rows=[15,...Array.from({length:17},(_,i)=>60+i*5),235].map(strike=>({
     symbol:'SPY'+expiry+strike,root:'SPY',expiry,strike,type:'call',multiplier:100,quote:{bid:2,ask:3,time}
   }));
   let loaded80=false;
@@ -617,6 +617,16 @@ test('zoom spaces fixed price ticks and loads farther strikes for the dock grabb
   await page.mouse.down();
   await page.mouse.move(start.x+start.width/2,target.y+target.height/2,{steps:8});
   await page.mouse.up();
+  for(const i of [1,2])await expect(dock.getByLabel('Leg '+i+' strike',{exact:true})).toHaveValue('80');
+
+  const lowerStrike=dock.locator('[data-listed-strike="15"]');
+  const higherStrike=dock.locator('[data-listed-strike="235"]');
+  await expect(lowerStrike).toHaveCount(0);
+  await expect(higherStrike).toHaveCount(0);
+  await zoom.press('Home');
+  await expect(zoom).toHaveValue('0.1');
+  await expect(lowerStrike).toBeVisible();
+  await expect(higherStrike).toBeVisible();
   for(const i of [1,2])await expect(dock.getByLabel('Leg '+i+' strike',{exact:true})).toHaveValue('80');
 });
 

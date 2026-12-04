@@ -685,7 +685,13 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
       '<span aria-hidden="true">'+(docked?'↕':'↔')+'</span><span data-group-value>'+esc(shortPrice.format(anchor))+'</span></button>':'';
     const panAttributes=' data-strike-pan tabindex="0" aria-label="Pan strike ruler with arrow keys"';
     const pixels=docked?(ruler.querySelector('.options-dock-scale')?.clientHeight||268):ruler.clientWidth;
-    const ticks=strikeRulerTicks(domain,pixels*.86,docked?27:56).map(value=>
+    const prices=strikeRulerTicks(domain,pixels*.86,docked?27:56);
+    const labels=new Set(prices);
+    const listedStrikes=new Set(chain.map(row=>row.strike));
+    const minorTicks=[...listedStrikes].filter(strike=>inRuler(strike,domain)&&!labels.has(strike)).map(strike=>
+      '<span class="options-tick-minor" data-listed-strike="'+strike+'" aria-hidden="true" style="--strike-x:'+
+      positionPct(strike,domain)+'%"></span>').join('');
+    const ticks=minorTicks+prices.map(value=>
       '<span class="options-tick" data-strike-tick="'+value+'" style="--strike-x:'+positionPct(value,domain)+'%">'+
       esc(shortPrice.format(value))+'</span>').join('');
     const spotMarker=inRuler(spot,domain)?'<span class="options-strike-spot" style="--strike-x:'+positionPct(spot,domain)+'%" title="'+esc('Underlying '+dollars(spot))+'"></span>':'';
@@ -1779,7 +1785,7 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
       '<div class="options-dock-date" data-ob="dock-date"></div><div data-ob="dock-expirations"></div>'+
       '<div class="options-strike-bar-legend" data-ob="strike-bar-legend" hidden><span data-ob="strike-bar-key" hidden>'+
       '<span class="options-strike-call">Calls</span><span class="options-strike-put">Puts</span></span><span data-ob="strike-bar-note"></span></div>'+
-      '<div class="options-strike-view"><label>Strike zoom <input data-ob="strike-zoom" type="range" min="0.5" max="4" step="0.05" value="'+rulerView.zoom+'"></label>'+
+      '<div class="options-strike-view"><label>Strike zoom <input data-ob="strike-zoom" type="range" min="0.1" max="4" step="0.05" value="'+rulerView.zoom+'"></label>'+
       '<button type="button" class="btn small" data-ob="ruler-reset">Reset view</button></div></div></div>'+
       '<div class="panel-body options-payoff">'+
       '<div class="options-payoff-head"><h2>Payoff</h2><div class="options-view-switch" role="group" aria-label="Payoff view">'+

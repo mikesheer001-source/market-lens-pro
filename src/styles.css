@@ -683,6 +683,7 @@ tr[data-vol-symbol] td:nth-child(3){min-width:138px}
 .options-dock-scale :is(.options-tick,.options-strike-spot,.options-dock-marker) { top:calc(100% - var(--strike-x)); left:50%; transform:translate(-50%,-50%); }
 .options-dock-scale .options-tick { padding:0 2px; background:var(--bg); }
 .options-dock-scale .options-tick::before { display:none; }
+.options-dock-scale .options-tick-minor { inset:calc(100% - var(--strike-x)) auto auto 50%; width:7px; height:1px; transform:translate(-50%,-50%); }
 .options-dock-scale .options-strike-spot { margin-inline-start:12px; transform:translate(-50%,-50%) rotate(45deg); }
 .options-dock-marker { position:absolute; width:0; height:0; }
 .options-dock-marker:has(.is-dragging) { z-index:3; }
@@ -756,6 +757,7 @@ tr[data-vol-symbol] td:nth-child(3){min-width:138px}
 .options-tick, .options-strike-spot { position:absolute; left:var(--strike-x); transform:translateX(-50%); }
 .options-tick { padding-top:9px; color:var(--muted); font-size:11px; font-variant-numeric:tabular-nums; }
 .options-tick::before { content:""; position:absolute; top:0; left:50%; height:6px; border-left:1px solid var(--muted); }
+.options-tick-minor { position:absolute; top:0; left:var(--strike-x); width:1px; height:4px; background:var(--muted); opacity:.55; pointer-events:none; }
 .options-strike-spot { top:-5px; width:9px; height:9px; background:var(--gold); transform:translateX(-50%) rotate(45deg); }
 .options-payoff { border-top:1px solid var(--border); }
 .options-payoff-head { display:flex; justify-content:space-between; align-items:center; margin-bottom:10px; }
@@ -771,7 +773,6 @@ tr[data-vol-symbol] td:nth-child(3){min-width:138px}
 @media(max-width:540px) {
   .options-workbench > .panel-body { padding:11px; }
   .options-month button { min-width:42px; min-height:42px; }
-  .options-tick-minor { display:none; }
   .options-strike-chip { padding-inline:3px; }
   .options-metrics { grid-template-columns:repeat(2,minmax(0,1fr)); }
   .options-metrics strong { font-size:14px; }
