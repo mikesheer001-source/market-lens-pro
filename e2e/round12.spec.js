@@ -2,7 +2,7 @@ import {test,expect} from './market-fixture.js';
 import {LIVE_UNIVERSE} from '../src/universe.js';
 import {sampleData} from '../src/engine.js';
 
-test('Round 12 mocks Alpaca ONLY IN TEST to verify 133-symbol fit table, sorting and loading best',async ({page})=>{
+test('Round 12 uses the 133-symbol scan when the directory is unavailable and supports sorting and loading best',async ({page})=>{
   const errors=[];page.on('pageerror',error=>errors.push(error.message));
   const fixture=sampleData()['DEMO-SPY'].slice(-340).map(b=>({
     t:b.time+'T21:00:00Z',o:b.open,h:b.high,l:b.low,c:b.close,v:b.volume
@@ -13,6 +13,7 @@ test('Round 12 mocks Alpaca ONLY IN TEST to verify 133-symbol fit table, sorting
   await page.route('**/api/stocks/scan?**',route=>route.fulfill({
     status:200,contentType:'application/json',body:JSON.stringify(response)
   }));
+  await page.route('**/api/stocks/universe*',route=>route.fulfill({status:404,json:{error:'Directory unavailable'}}));
   await page.goto('./');
   await page.locator('.sidebar [data-tab="backtest"]').click();
   await expect(page.locator('[data-action="fit-universe"]')).toBeVisible();

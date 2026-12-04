@@ -108,11 +108,14 @@ test('price alert and option strike overlays are independent, symbol-specific an
   await expect(chart(page)).toHaveAttribute('data-workspace-alert-levels','0');
   await chooseSymbol(page,'VXX');
   await expect(chart(page)).toHaveAttribute('data-workspace-strike-levels','0');
-  await expect(row(page,'options')).toContainText('no strikes for VXX');
+  await expect(row(page,'options')).toContainText('No valid strikes for VXX');
+  await expect(builder.getByLabel('Ticker',{exact:true})).toHaveValue('VXX');
   await configure(page,{alertLevels:true});
   await expect(chart(page)).toHaveAttribute('data-workspace-alert-levels','0');
   await chooseSymbol(page,'SPY');
   await expect(chart(page)).toHaveAttribute('data-workspace-strike-levels','2');
+  await expect(builder.getByLabel('Ticker',{exact:true})).toHaveValue('SPY');
+  await expect(builder.getByLabel('Leg 2 strike',{exact:true})).toHaveValue('460');
   await expect(chart(page)).toHaveAttribute('data-workspace-alert-levels','1');
   await panel(page,'options').locator(':scope > summary').click();
   await expect(chart(page)).toHaveAttribute('data-workspace-strike-levels','2');
