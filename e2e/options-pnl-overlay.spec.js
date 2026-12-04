@@ -17,10 +17,15 @@ test('anchors the sideways payoff to the scenario date and keeps the dot at the 
   await page.clock.setFixedTime(now);
   await page.addInitScript(()=>{
     const proto=CanvasRenderingContext2D.prototype;
-    const begin=proto.beginPath,line=proto.lineTo,stroke=proto.stroke,arc=proto.arc,label=proto.fillText;
+    const begin=proto.beginPath,line=proto.lineTo,stroke=proto.stroke,arc=proto.arc,label=proto.fillText,rect=proto.fillRect;
     const paths=new WeakMap();
     const colors=['#49d79d','#f08b82'];
     window.payoffDrawing={colors:{},dot:null,anchor:null,dates:{}};
+    proto.fillRect=function(x,y,w,h){
+      if(['#57d8ad','#f1969e'].includes(this.fillStyle)&&this.canvas.closest('#price-chart'))
+        window.payoffDrawing.latestCandleX=(x+w/2)/this.canvas.width;
+      return rect.call(this,x,y,w,h);
+    };
     proto.beginPath=function(){paths.set(this,[]);return begin.call(this);};
     proto.lineTo=function(x,y){
       const path=paths.get(this);
@@ -130,8 +135,12 @@ test('anchors the sideways payoff to the scenario date and keeps the dot at the 
   await date.press('Home');
   await expect(page.locator('#price-chart')).toHaveAttribute('data-options-payoff-mode','modeled');
   await expect(page.locator('#price-chart')).toHaveAttribute('data-options-payoff-date','2026-11-27');
-  await expect(page.locator('#options-pnl-readout')).toContainText('at $110.00');
+  await expect(page.locator('#options-pnl-readout')).toContainText('Modeled −$200.00 at $110.00');
   await expect.poll(()=>page.evaluate(()=>window.payoffDrawing.title)).toBe('Modeled P&L');
+  await expect.poll(()=>page.evaluate(()=>{
+    const {anchor,latestCandleX}=window.payoffDrawing;
+    return Math.abs(anchor-latestCandleX);
+  })).toBeLessThan(.012);
   const todayAnchor=await page.evaluate(()=>window.payoffDrawing.anchor);
   const readout=page.locator('#options-pnl-readout');
   const todayPnl=(await readout.textContent()).split(' at ')[0];

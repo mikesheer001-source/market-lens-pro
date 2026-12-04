@@ -115,6 +115,22 @@ test('the scenario date reprices the chart curve and supports mixed expirations'
   assert.ok(Number.isFinite(firstExpiry.pnlAt(110)));
 });
 
+test('marks Today at the latest underlying price using the selected option quote method',()=>{
+  const snapshot=position();
+  snapshot.quoteMethod='mid';
+  snapshot.scenario={time:0};
+  const spot=110;
+  const baseline={spot,markPnl:chartOptionsPnl(snapshot,'SPY',bars,now).markPnl};
+  const today=chartOptionsPayoff(snapshot,'SPY',now,baseline);
+  assert.equal(today.pnlAt(spot),0);
+  assert.ok(today.pnlAt(spot-5)<0);
+  snapshot.legs[0].entry=3.5;
+  baseline.markPnl=chartOptionsPnl(snapshot,'SPY',bars,now).markPnl;
+  assert.equal(chartOptionsPayoff(snapshot,'SPY',now,baseline).pnlAt(spot),-100);
+  snapshot.scenario.time=100;
+  assert.equal(chartOptionsPayoff(snapshot,'SPY',now,baseline).pnlAt(spot),300);
+});
+
 test('anchors exact chart dates and interpolates a payoff between date slots',()=>{
   const times=['2026-12-18','2026-12-21'];
   assert.deepEqual(payoffDateBracket(times,Date.parse('2026-12-18')),

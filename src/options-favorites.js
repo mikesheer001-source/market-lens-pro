@@ -1,3 +1,5 @@
+import {matchOrderedStrikes} from './options-strike-ruler.js';
+
 const DAY = 86_400_000;
 const number = value => value == null || value === '' ? NaN : Number(value);
 const dateNumber = date => Date.parse(date+'T00:00:00Z');
@@ -40,47 +42,21 @@ export function favoriteExpirations(template,dates,today) {
 // Legs saved at the same strike share a new strike. Distinct strikes preserve
 // their ordering, including for calendars and diagonals spanning expirations.
 export function matchFavoriteLegs(template,dates,chains,spot,quoteFor) {
-  const groups=new Map();
-  template.forEach((leg,i)=>{
-    if(!groups.has(leg.ratio))groups.set(leg.ratio,[]);
-    groups.get(leg.ratio).push({leg,i});
+  const contractsFor=i=>{
+    const leg=template[i];
+    const rows=chains.get(dates.get(leg.days))||[];
+    const options=rows.filter(row=>row.type===leg.type&&row.symbol);
+    const preferred=options.filter(row=>row.root===leg.root);
+    return preferred.length?preferred:options;
+  };
+  const matchedDelta=(i,row)=>{
+    const delta=number(quoteFor(row.quote)?.greeks?.delta);
+    return template[i].delta!=null&&Number.isFinite(delta)&&Math.abs(delta)<=1?delta:null;
+  };
+  const rows=matchOrderedStrikes(template.map(leg=>leg.ratio),contractsFor,(i,row)=>{
+    const {ratio,delta:target}=template[i],delta=matchedDelta(i,row);
+    const distance=Math.abs(Number(row.strike)/spot-ratio);
+    return delta!=null?Math.abs(delta-target)+distance*.001:target==null?distance:3+distance;
   });
-  let previous=[];
-  for(const [ratio,legs] of [...groups].sort(([a],[b])=>a-b)){
-    const choices=legs.map(({leg})=>{
-      const rows=chains.get(dates.get(leg.days))||[];
-      const options=rows.filter(row=>row.type===leg.type&&row.symbol);
-      const preferred=options.filter(row=>row.root===leg.root);
-      return new Map((preferred.length?preferred:options).map(row=>[Number(row.strike),row]));
-    });
-    const current=[];
-    let cursor=0,best=null;
-    for(const strike of [...choices[0].keys()].sort((a,b)=>a-b)){
-      const rows=choices.map(map=>map.get(strike));
-      if(!rows.every(Boolean))continue;
-      while(cursor<previous.length&&previous[cursor].strike<strike){
-        const candidate=previous[cursor++];
-        if(!best||candidate.cost<best.cost)best=candidate;
-      }
-      if(previous.length&&!best)continue;
-      const distance=Math.abs(strike/spot-ratio);
-      let cost=best?.cost??0;
-      const picked=rows.map((row,i)=>{
-        const target=legs[i].leg.delta,delta=number(quoteFor(row.quote)?.greeks?.delta);
-        const matched=target!=null&&Number.isFinite(delta)&&Math.abs(delta)<=1;
-        cost+=matched?Math.abs(delta-target)+distance*.001:target==null?distance:3+distance;
-        return {row,i:legs[i].i,matched};
-      });
-      current.push({strike,cost,picked,parent:best});
-    }
-    if(!current.length)return null;
-    previous=current;
-  }
-  let result=previous.reduce((best,item)=>!best||item.cost<best.cost?item:best,null);
-  const matches=[];
-  while(result){
-    for(const {i,row,matched} of result.picked)matches[i]={row,matched};
-    result=result.parent;
-  }
-  return matches;
+  return rows?.map((row,i)=>({row,matched:matchedDelta(i,row)!=null}))??null;
 }

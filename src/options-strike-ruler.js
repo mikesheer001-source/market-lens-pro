@@ -28,6 +28,42 @@ export function nearestStrike(targets, price) {
   return targets.reduce((best, row) => !best || Math.abs(row.strike-price) < Math.abs(best.strike-price) ? row : best, null);
 }
 
+// Find the lowest-cost listed setup while keeping equal strikes together and
+// preserving the order of distinct strikes.
+export function matchOrderedStrikes(targets,contractsFor,costOf){
+  const groups=new Map();
+  targets.forEach((strike,i)=>{
+    if(!groups.has(strike))groups.set(strike,[]);
+    groups.get(strike).push(i);
+  });
+  let previous=[];
+  for(const [,indices] of [...groups].sort(([a],[b])=>a-b)){
+    const choices=indices.map(i=>new Map(contractsFor(i).map(row=>[Number(row.strike),row])));
+    const current=[];
+    let cursor=0,best=null;
+    for(const strike of [...choices[0].keys()].sort((a,b)=>a-b)){
+      const rows=choices.map(map=>map.get(strike));
+      if(!rows.every(Boolean))continue;
+      while(cursor<previous.length&&previous[cursor].strike<strike){
+        const candidate=previous[cursor++];
+        if(!best||candidate.cost<best.cost)best=candidate;
+      }
+      if(previous.length&&!best)continue;
+      const cost=rows.reduce((sum,row,i)=>sum+costOf(indices[i],row),best?.cost??0);
+      current.push({strike,cost,indices,rows,parent:best});
+    }
+    if(!current.length)return null;
+    previous=current;
+  }
+  const matches=[];
+  let result=previous.reduce((best,item)=>!best||item.cost<best.cost?item:best,null);
+  while(result){
+    result.indices.forEach((index,i)=>{matches[index]=result.rows[i];});
+    result=result.parent;
+  }
+  return matches;
+}
+
 // A group move is atomic: every listed leg must have the same strike delta
 // available in its own expiry/type/root. Never independently round spread legs.
 export function groupStrikeTargets(legs, contractsFor, domain, anchor) {

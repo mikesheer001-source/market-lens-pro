@@ -72,13 +72,14 @@ export function optionsPayoffPrimitive(series,readPayoff,timeScale,{labelDate=fa
       const shorten=tailY!=null&&tailY>top&&tailY<bottom&&
         Math.sign(payoff.pnlAt(tailPrice))===payoff.tailDirection;
       const curveTop=shorten?tailY:top;
-      const knots=payoff.knots.map(price=>series.priceToCoordinate(price)).filter(y=>y!=null&&y>curveTop&&y<bottom);
+      const spotY=spot>0?series.priceToCoordinate(spot):null;
+      const knots=[...payoff.knots.map(price=>series.priceToCoordinate(price)),spotY]
+        .filter(y=>y!=null&&y>curveTop&&y<bottom);
       const rows=[...new Set([...knots,...Array.from({length:81},(_,i)=>curveTop+(bottom-curveTop)*i/80)])]
         .sort((a,b)=>a-b).map(y=>({y,price:series.coordinateToPrice(y)}))
         .filter(({price})=>Number.isFinite(price)&&price>=0)
         .map(({y,price})=>({y,price,pnl:payoff.pnlAt(price)})).filter(({pnl})=>Number.isFinite(pnl));
       if(rows.length<2){ctx.restore();return;}
-      const spotY=spot>0?series.priceToCoordinate(spot):null;
       const spotPnl=spotY!=null&&spotY>=top&&spotY<=bottom?payoff.pnlAt(spot):null;
       const maximum=Math.max(1,...rows.map(({pnl})=>Math.abs(pnl)),Number.isFinite(spotPnl)?Math.abs(spotPnl):0);
       const x=pnl=>zero+Math.abs(pnl)/maximum*(right-zero);

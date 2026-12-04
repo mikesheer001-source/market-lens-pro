@@ -231,11 +231,11 @@ test('swiping a chip up removes it and dragging it sideways moves the strike', a
 
 test('the chart dock rolls same-expiry trades together and supports touch editing and removal',async({page})=>{
   const now=Date.now(),time=new Date(now).toISOString();
-  const dates=[7,14,21,28].map(days=>new Date(now+days*86_400_000).toISOString().slice(0,10));
-  const [first,next,far,missing]=dates;
+  const dates=[7,14,21,28,35].map(days=>new Date(now+days*86_400_000).toISOString().slice(0,10));
+  const [first,next,far,sparse,missing]=dates;
   let limited=false,holdFar=true,farRequested=false,releaseFar;
   const farResponse=new Promise(resolve=>{releaseFar=resolve;});
-  const contracts=expiry=>(expiry===missing?[95,100]:[95,100,105,110]).map(strike=>({
+  const contracts=expiry=>(expiry===missing?[100]:expiry===sparse?[95,100,106,110]:[95,100,105,110]).map(strike=>({
     symbol:'SPY'+expiry+strike,root:'SPY',type:'call',expiry,strike,multiplier:100,
     quote:{bid:2,ask:3,time}
   }));
@@ -284,6 +284,16 @@ test('the chart dock rolls same-expiry trades together and supports touch editin
   await choose(next).click();
   await expect(legDate(1)).toHaveValue(next);
   await expect(legDate(2)).toHaveValue(next);
+
+  await choose(sparse).click();
+  await expect(legDate(1)).toHaveValue(sparse);
+  await expect(legDate(2)).toHaveValue(sparse);
+  await expect(dock.getByLabel('Leg 1 strike',{exact:true})).toHaveValue('100');
+  await expect(dock.getByLabel('Leg 2 strike',{exact:true})).toHaveValue('106');
+  await expect(dock.locator('[data-ob=status]')).toContainText('105C → 106C');
+  await choose(next).click();
+  await expect(legDate(2)).toHaveValue(next);
+  await expect(dock.getByLabel('Leg 2 strike',{exact:true})).toHaveValue('105');
 
   await choose(missing).click();
   await expect(dock.locator('[data-ob=status]')).toContainText('Trade kept its original expiration');

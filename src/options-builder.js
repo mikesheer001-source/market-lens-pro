@@ -1,7 +1,8 @@
 import {favoriteTrade,favoriteExpirations,matchFavoriteLegs} from './options-favorites.js';
 import {MAX_LEGS, PRESETS, boxRate, expirationTime, expiryPnl, expiryStats, initialDebit,
   netGreeks, scenarioPnl, optionsScenarioDate} from './options-payoff.js';
-import {nearestStrike, strikeDomain, strikeTargets, groupStrikeTargets, strikeRulerTicks, strikeRangeRequest, coversStrikeRange} from './options-strike-ruler.js';
+import {nearestStrike, matchOrderedStrikes, strikeDomain, strikeTargets, groupStrikeTargets, strikeRulerTicks,
+  strikeRangeRequest, coversStrikeRange} from './options-strike-ruler.js';
 import {verticalSpreadMetrics} from './options-vertical.js';
 import {OPTION_QUOTE_METHODS,optionQuotePrice,usableOptionSnapshot,automaticOptionEntry,AWAITING_OPTION_ENTRY} from './options-quote-pricing.js';
 import {OPTIONS_DEVICE_KEY, getOptionsDevice, optionsApiUrl, requestOptions} from './options-api.js';
@@ -55,6 +56,7 @@ const expiryDayFormat = new Intl.DateTimeFormat('en-US',{month:'short',day:'nume
 const monthFormat = new Intl.DateTimeFormat('en-US',{month:'short',year:'2-digit',timeZone:'UTC'});
 const clamp = (value,min,max) => Math.max(min,Math.min(max,value));
 const strikeLabel = leg => shortPrice.format(leg.strike)+(leg.type==='call'?'C':'P');
+const listedLeg = leg => Boolean(leg.symbol||leg.resolveQuote);
 
 function option(value, label = value, selected = false) {
   return '<option value="'+esc(value)+'"'+(selected?' selected':'')+'>'+esc(label)+'</option>';
@@ -343,7 +345,7 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
           'No supported expirations returned for '+state.symbol+'.');
         return;
       }
-      const strikes=rollFrom ? state.legs.filter(leg=>leg.symbol).map(leg=>Number(leg.strike)) : [];
+      const strikes=rollFrom ? state.legs.filter(listedLeg).map(leg=>Number(leg.strike)) : [];
       const data = await loadChain(state.expiry,signal,strikes);
       if (current !== generation) return;
       chain = cacheChain(state.expiry,data);
@@ -475,7 +477,7 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
   function selectExpiry(date) {
     const previous=tradeExpiry();
     if(!date)return;
-    const listed=previous&&state.legs.some(leg=>leg.symbol);
+    const listed=previous&&state.legs.some(listedLeg);
     if(date===state.expiry){
       if(ownerToken&&!pendingChain&&expiryTimer===undefined&&(!chain.length||listed&&previous!==date)){
         cancel();
@@ -514,14 +516,21 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
       rollFrom=null;
       return '';
     }
-    const replacements=state.legs.map(leg=>leg.symbol?matchingContract(contracts,leg,state.expiry):leg);
-    const missing=replacements.reduce((count,row)=>count+Number(!row),0);
+    const strikes=state.legs.map(leg=>Number(leg.strike));
+    const replacements=matchOrderedStrikes(strikes,i=>{
+      const leg=state.legs[i];
+      return listedLeg(leg)?contracts.filter(row=>row.symbol&&row.expiry===state.expiry&&
+        row.type===leg.type&&(!leg.root||row.root===leg.root)&&(row.multiplier??100)===(leg.multiplier??100)):[leg];
+    },(i,row)=>Math.abs(Number(row.strike)-strikes[i]));
     rollFrom=null;
-    if(missing)return 'Trade kept its original expiration. '+missing+' matching '+(missing===1?'strike was':'strikes were')+' unavailable on the selected date.';
-    state.legs=state.legs.map((leg,i)=>leg.symbol?marketLeg(replacements[i],leg.side,leg.quantity):{...leg,expiry:state.expiry});
+    if(!replacements)return 'Trade kept its original expiration. The selected date has no listed setup that preserves the strike order.';
+    const changes=replacements.flatMap((row,i)=>Number(row.strike)===strikes[i]?[]:
+      [strikeLabel(state.legs[i])+' → '+strikeLabel(row)]);
+    state.legs=state.legs.map((leg,i)=>listedLeg(leg)?marketLeg(replacements[i],leg.side,leg.quantity):{...leg,expiry:state.expiry});
     clearPackage();
     renderLegs();
-    return 'Trade moved to '+expiryFormat.format(new Date(state.expiry+'T00:00Z'))+'.';
+    return 'Trade moved to '+expiryFormat.format(new Date(state.expiry+'T00:00Z'))+'.'+
+      (changes.length?' Used nearby strikes ('+changes.join(', ')+').':'');
   }
   function renderExpiry() {
     $('expiry').innerHTML = expirations.length ? expirations.map(date => option(date,date,date===state.expiry)).join('') :

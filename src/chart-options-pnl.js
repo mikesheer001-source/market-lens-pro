@@ -47,18 +47,24 @@ function expirationBreakevens(legs,debit){
 }
 
 /** Price-conditional payoff, calculated from the position's set entry terms. */
-export function chartOptionsPayoff(snapshot,symbol,now=Date.now()){
+export function chartOptionsPayoff(snapshot,symbol,now=Date.now(),{spot,markPnl}={}){
   const inputs=positionInputs(snapshot,symbol);
   if(!inputs.legs)return inputs;
   const {legs}=inputs;
   const debit=positionDebit(inputs);
   if(typeof debit!=='number')return debit;
-  const {expiry,single,at,validModel,model}=optionsScenarioDate(legs,snapshot.scenario,now);
+  const {expiry,single,start,at,validModel,model}=optionsScenarioDate(legs,snapshot.scenario,now);
   if(expiry<=now)return unavailable('expired','The selected option expiration has passed.');
   if(!single&&!validModel)return unavailable('invalid-model','Enter valid pricing assumptions to chart mixed expirations.');
   const exact=single&&(at===expiry||!validModel);
   const date=exact?expiry:at;
-  const pnlAt=price=>exact?expiryPnl(legs,price,debit):scenarioPnl(legs,price,date,debit,model);
+  const today=date===start;
+  // Apply modeled P&L changes to today's market mark. Fade out the
+  // adjustment by first expiry and keep the IV slider relative to quoted IV.
+  const quoteAnchored=date<expiry&&spot>0&&Number.isFinite(spot)&&Number.isFinite(markPnl);
+  const adjustment=quoteAnchored?
+    (markPnl-scenarioPnl(legs,spot,start,debit,{...model,shift:0}))*((expiry-date)/(expiry-start)):0;
+  const pnlAt=price=>exact?expiryPnl(legs,price,debit):scenarioPnl(legs,price,date,debit,model)+adjustment;
   const breakevens=exact?expirationBreakevens(legs,debit):[];
   const knots=[...legs.map(leg=>leg.strike),...breakevens];
   const tailDirection=Math.sign(legs.reduce((total,leg)=>total+(leg.type==='call'?units(leg):0),0));
@@ -76,7 +82,8 @@ export function chartOptionsPayoff(snapshot,symbol,now=Date.now()){
   }
   const usesLastEntry=inputs.packagePremium==null&&snapshot.quoteMethod==='mid'&&
     legs.some(leg=>leg.entryMethod==='last'&&leg.awaitingEntry);
-  return {available:true,tailDirection,cappedMagnitude,mode:exact?'expiry':'modeled',date,expiry,pnlAt,breakevens,knots,usesLastEntry};
+  return {available:true,tailDirection,cappedMagnitude,mode:exact?'expiry':'modeled',date,expiry,today,quoteAnchored,
+    pnlAt,breakevens,knots,usesLastEntry};
 }
 
 /** Quote-verified expiration payoff and P&L based on the latest available option prices. */

@@ -2709,8 +2709,10 @@ async function initApp(){
         if(range)timeScale.setVisibleLogicalRange(range);
       }
       const day=payoff?.available?nyDateAndClock(payoff.date).date:'';
-      payoffTime=day?(intraday?Math.floor(payoff.date/1000):day):null;
-      payoffBracket=day?payoffDateBracket(payoffTimes,intraday?payoff.date:Date.parse(day+'T00:00:00Z')):null;
+      // Today is the latest observed price point, even on a weekly candle
+      // or when the market is closed and the chart has no bar dated today.
+      payoffTime=payoff?.today?latest.time:day?(intraday?Math.floor(payoff.date/1000):day):null;
+      payoffBracket=day&&!payoff.today?payoffDateBracket(payoffTimes,intraday?payoff.date:Date.parse(day+'T00:00:00Z')):null;
       el.dataset.optionsPayoffDate=day;
     }
     const revealPayoff=frameLatest(()=>{
@@ -2750,7 +2752,8 @@ async function initApp(){
       node.className='chart-options-pnl-readout '+(Number.isFinite(sign)?(sign>=0?'positive':'negative'):'muted');
       node.textContent=[...new Set([scenario,quoteMark].filter(Boolean))].join(' · ');
       node.title=activePayoff?.available?'Curve anchored on '+payoffDateLabel(activePayoff.date,true)+
-        '. The dot uses the latest chart price. The quote-based mark uses the selected Options Builder pricing method.':node.textContent;
+        '. The dot uses the latest chart price.'+
+        (activePayoff.quoteAnchored?' The model starts from the latest option prices for the selected quote method.':''):node.textContent;
     };
     refreshWorkspaceOverlays=()=>{
       if(!el.isConnected)return;
@@ -2759,7 +2762,9 @@ async function initApp(){
       const strikes=chartTools.strikes?chartOptionLevels(snapshot,S.symbol):[];
       const now=Date.now();
       activeOptionsPnl=chartTools.optionsPnl?chartOptionsPnl(snapshot,S.symbol,[latest],now):null;
-      activePayoff=chartTools.optionsPnl?chartOptionsPayoff(snapshot,S.symbol,now):null;
+      activePayoff=chartTools.optionsPnl?chartOptionsPayoff(snapshot,S.symbol,now,{
+        spot:latest.close,markPnl:activeOptionsPnl?.markPnl
+      }):null;
       syncPayoffTimeline(activePayoff);
       const scenarioKey=activePayoff?.available?activePayoff.expiry+'|'+snapshot.scenario.time+'|'+activePayoff.mode:'';
       if(scenarioKey&&scenarioKey!==lastScenarioKey&&(lastScenarioKey||!viewTouched))revealPayoff();
