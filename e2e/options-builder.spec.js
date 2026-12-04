@@ -481,6 +481,14 @@ for(const mobile of [false,true]){
     await dock.getByRole('button',{name:'Buy Call',exact:true}).click();
     const slider=dock.getByRole('slider',{name:'Scenario date'});
     const dates=dock.getByRole('group',{name:'Available expirations'});
+    const expiry=new Date(Date.now()+21*86_400_000).toISOString().slice(0,10);
+    await dock.getByLabel('Leg 1 expiry',{exact:true}).fill(expiry);
+    await dock.getByLabel('Leg 1 strike',{exact:true}).fill('100');
+    await dock.getByLabel('Leg 1 entry',{exact:true}).fill('1.25');
+    const scenarioColumn=dock.locator('[data-ob=dock-date]');
+    await expect(scenarioColumn.locator('output')).not.toBeEmpty();
+    await expect(scenarioColumn).toHaveCSS('width','46px');
+    expect(await scenarioColumn.evaluate(node=>node.scrollWidth<=node.clientWidth)).toBe(true);
     const [strikeBox,sliderBox,dateBox]=await Promise.all([ruler.boundingBox(),slider.boundingBox(),dates.boundingBox()]);
     expect(sliderBox.x).toBeGreaterThan(strikeBox.x+strikeBox.width);
     expect(dateBox.x).toBeGreaterThan(sliderBox.x+sliderBox.width);
