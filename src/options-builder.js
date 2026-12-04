@@ -1341,7 +1341,7 @@ export function createOptionsBuilder({onPositionsChange=()=>{}}={}) {
     setMessage(!ownerToken?'Starred trade loaded at similar strikes. Enter your premiums.':
       (matched?'Matched '+matched+' of '+legs.length+' legs by nearest delta.':'Matched by relative strike.')+
       (matched&&matched!==legs.length?' Other legs matched by relative strike.':'')+
-      (legs.some(leg=>!quotePrice(leg.quote,leg.side))?' Some contracts have no recent quote.':''));
+      (legs.some(leg=>!quotePrice(leg.quote,leg.side))?' Some contracts have no price for the selected quote method.':''));
   }
 
   async function applyPreset() {
