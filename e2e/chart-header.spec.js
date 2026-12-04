@@ -24,6 +24,8 @@ async function assertHeader(page){
   }else{
     expect(a.y).toBeGreaterThanOrEqual(Math.max(t.y+t.height,f.y+f.height));
     expect(h.height).toBeLessThanOrEqual(105);
+    const actionRows=await actions.evaluate(el=>new Set([...el.children].map(control=>control.offsetTop)).size);
+    expect(actionRows).toBe(1);
   }
   expect(a.x+a.width).toBeLessThanOrEqual(h.x+h.width+1);
   const sizes=await header.evaluate(el=>({

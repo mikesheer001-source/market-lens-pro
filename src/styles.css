@@ -865,10 +865,11 @@ tr[data-vol-symbol] td:nth-child(3){min-width:138px}
   .chart-timeframes button{font-size:10px}
 }
 @container chart-lab (max-width:335px){
-  .chart-toolbar-actions{gap:1px}
-  .chart-toolbar-actions>button,.chart-tools>summary{font-size:11px}
-  .chart-toolbar-actions .chart-options-toggle{padding-inline:6px}
-  .chart-toolbar-actions .chart-icon{min-width:32px}
+  .chart-toolbar-actions{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1.12fr) repeat(4,minmax(0,.65fr));gap:1px}
+  .chart-toolbar-actions>button,.chart-tools>summary{min-width:0;padding-inline:2px;font-size:11px}
+  .chart-toolbar-actions .chart-options-toggle{padding-inline:3px}
+  .chart-tools>summary{width:100%}
+  .chart-add-icon{display:none}
 }
 @media(pointer:coarse){
   .chart-toolbar-actions>button,.chart-tools>summary{min-height:38px}
