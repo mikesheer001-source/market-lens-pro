@@ -479,6 +479,8 @@ tr[data-vol-symbol] td:nth-child(3){min-width:138px}
 .chart-symbol-choices p{margin:12px 6px}
 .chart-symbol-choices button{display:block;width:100%;min-height:44px;padding:5px 8px;text-align:left;border:0;border-radius:4px;background:transparent;color:var(--text)}
 .chart-symbol-choices button:hover,.chart-symbol-choices button[aria-current]{background:#27362f}
+.chart-ratio-status{margin:0 16px 12px;color:var(--muted)}
+.chart-ratio-status:empty{display:none}
 .chart-pane-legend{top:2px;left:8px;z-index:4;max-width:calc(100% - 12px)}
 .chart-tools-menu .chart-mobile-backtest{display:none}
 .screener-results :is(th,td):first-child{position:sticky;left:0;z-index:2;background:var(--surface);box-shadow:1px 0 var(--border)}

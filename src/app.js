@@ -1,3 +1,4 @@
+import {parseChartRatio,ratioBars} from './chart-ratio.js';
 import {OPTION_QUOTE_METHODS} from './options-quote-pricing.js';
 import {createHistoryCache,frameLatest} from './history-cache.js';
 import {createMedianDotLayer,projectionChartSlots} from './options-median-chart.js';
@@ -230,6 +231,11 @@ async function initApp(){
       savedAt:previousAnalysis.savedAt
     }});
   }
+  let chartRatio=null;
+  const chartTicker=()=>chartRatio?.join('/')||S.symbol;
+  const chartLegs=()=>chartRatio||[S.symbol];
+  const chartPrice=(value)=>format(value,chartRatio?6:2);
+  const optionsDockVisible=()=>!chartRatio&&chartOptionsOpen;
   // Restore the default symbol's own run. Never mislabel a different symbol's global last analysis.
   restoreSymbolState(S.symbol);
   parseCurrentPine();
@@ -359,7 +365,7 @@ async function initApp(){
     if(S.leaderboard?.symbol===S.symbol)persistSymbolState(S.symbol,{leaderboard:compactLeaderboard(S.leaderboard)});
   }
   function restoreSymbolState(symbol){
-    S.symbol=symbol;S.symbolQuery='';
+    chartRatio=null;S.symbol=symbol;S.symbolQuery='';
     if(S.mode==='live'&&S.sources.get(symbol)==='ALPACA')S.lastLiveSymbol=symbol;
     const savedEntry=symbolMemoryItem(S.symbolMemory,symbol);
     const run=savedEntry?.backtest||null;
@@ -543,9 +549,9 @@ async function initApp(){
   const intradayTf=isIntraday;
   const intradayKey=(symbol,tf=S.chart.tf)=>symbol+'|'+String(S.liveFeed||'iex')+(sourceResolution(tf)==='15Min'?'':'|'+sourceResolution(tf));
   const emptyHistory=[],importedIntraday=new WeakMap();
-  const barsFor=(symbol,tf)=>{
+  const rawBarsFor=(symbol,tf)=>{
     const daily=S.data.get(symbol)||emptyHistory;
-    if(!intradayTf(tf))return aggregate(daily,tf);
+    if(!intradayTf(tf))return daily;
     const source=S.sources.get(symbol);
     if(source!=='ALPACA'&&!importedIntraday.has(daily))
       importedIntraday.set(daily,daily.filter(b=>typeof b.time==='number'));
@@ -555,25 +561,36 @@ async function initApp(){
       const gap=raw.slice(1).reduce((min,b,i)=>Math.min(min,b.time-raw[i].time),Infinity);
       if(gap>INTRADAY_MINUTES[tf]*60)return [];
     }
-    return aggregate(raw,tf);
+    return raw;
   };
+  const barsFor=(symbol,tf)=>aggregate(rawBarsFor(symbol,tf),tf);
+  let ratioHistory;
+  function rawChartRatio(){
+    const [a,b]=chartRatio;
+    const legBars=symbol=>intradayTf(S.chart.tf)?rawBarsFor(symbol,S.chart.tf):barsFor(symbol,'D');
+    const numerator=legBars(a),denominator=legBars(b);
+    if(ratioHistory?.numerator!==numerator||ratioHistory?.denominator!==denominator||ratioHistory.identical!==(a===b))
+      ratioHistory={numerator,denominator,identical:a===b,bars:ratioBars(numerator,denominator,a===b)};
+    return ratioHistory.bars;
+  }
   const bars=()=>barsFor(S.symbol,S.chart.tf);
   const historyStart=Date.UTC(2016,0,1);
   const olderHistory=new Map();
   let sipHistory=null,sipActive=false,sipRequest=null,sipError=null;
-  const sipChartKey=()=>S.mode==='live'&&S.sources.get(S.symbol)==='ALPACA'&&!intradayTf(S.chart.tf)?
-    JSON.stringify([S.apiBaseUrl,S.symbol]):null;
+  const liveChartLegs=()=>S.mode==='live'&&chartLegs().every(symbol=>S.sources.get(symbol)==='ALPACA');
+  const sipChartKey=()=>liveChartLegs()&&!intradayTf(S.chart.tf)?
+    JSON.stringify([S.apiBaseUrl,chartTicker()]):null;
   const chartSipHistory=()=>sipActive&&sipHistory?.key===sipChartKey()?sipHistory:null;
-  const chartViewKey=()=>S.symbol+'|'+S.chart.tf+(chartSipHistory()?'|sip-history':'');
+  const chartViewKey=()=>chartTicker()+'|'+S.chart.tf+(chartSipHistory()?'|sip-history':'');
   function liveChartHistory(){
-    if(chartSipHistory()||S.mode!=='live'||S.sources.get(S.symbol)!=='ALPACA')return null;
+    if(chartSipHistory()||!liveChartLegs())return null;
     const intraday=intradayTf(S.chart.tf);
-    const raw=intraday?S.intraday.get(intradayKey(S.symbol))?.bars:S.data.get(S.symbol);
+    const raw=chartRatio?rawChartRatio():rawBarsFor(S.symbol,S.chart.tf);
     if(!raw?.length)return null;
     const base=S.apiBaseUrl.replace(/\/$/,'');
     const resolution=intraday?sourceResolution(S.chart.tf):'1Day';
-    const key=JSON.stringify([base,S.liveFeed,S.symbol,resolution]);
-    return {base,key,raw,intraday,resolution,symbol:S.symbol,feed:S.liveFeed};
+    const key=JSON.stringify([base,S.liveFeed,chartTicker(),resolution]);
+    return {base,key,raw,intraday,resolution,legs:chartLegs(),feed:S.liveFeed};
   }
   let combinedChartHistory;
   function chartBars(){
@@ -581,7 +598,7 @@ async function initApp(){
     if(sip)return aggregate(sip.bars,S.chart.tf);
     const series=liveChartHistory();
     const older=series&&olderHistory.get(series.key)?.bars;
-    if(!older?.length)return bars();
+    if(!older?.length)return chartRatio?aggregate(rawChartRatio(),S.chart.tf):bars();
     if(combinedChartHistory?.older!==older||combinedChartHistory?.raw!==series.raw)
       combinedChartHistory={older,raw:series.raw,bars:normalizeBars([...older,...series.raw])};
     return aggregate(combinedChartHistory.bars,S.chart.tf);
@@ -616,6 +633,16 @@ async function initApp(){
       params.set('page_token',payload.next_page_token);
     }
   }
+  async function fetchChartLegs(base,params,legs,signal){
+    const histories=await Promise.all([...new Set(legs)].map(symbol=>{
+      const query=new URLSearchParams(params);
+      query.set('symbol',symbol);
+      return fetchChartHistory(base,query,signal);
+    }));
+    if(legs.length===1)return histories[0];
+    const first=normalizeBars(histories[0]),second=histories[1]?normalizeBars(histories[1]):first;
+    return ratioBars(first,second,legs[0]===legs[1]);
+  }
   function updateChartHistoryControl(){
     const control=$('#older-history-control');
     if(control)control.innerHTML=olderHistoryControl();
@@ -640,18 +667,18 @@ async function initApp(){
     const request={key,controller:new AbortController()};
     sipRequest=request;sipError=null;
     updateChartHistoryControl();
-    const base=S.apiBaseUrl.replace(/\/$/,''),symbol=S.symbol;
+    const base=S.apiBaseUrl.replace(/\/$/,''),legs=chartLegs();
     // Leave a one-minute margin for provider clock differences and request boundaries.
     const end=Date.now()-16*60_000,rows=[];
     const chunk=8*365*86_400_000;
     try{
       for(let start=historyStart;start<end;start+=chunk){
-        const params=new URLSearchParams({symbol,feed:'sip',timeframe:'1Day',limit:'10000',
+        const params=new URLSearchParams({feed:'sip',timeframe:'1Day',limit:'10000',
           start:new Date(start).toISOString(),end:new Date(Math.min(end,start+chunk-1)).toISOString()});
-        rows.push(...await fetchChartHistory(base,params,request.controller.signal));
+        rows.push(...await fetchChartLegs(base,params,legs,request.controller.signal));
       }
       const candles=normalizeBars(rows);
-      if(!candles.length)throw Error('Alpaca returned no SIP bars for this symbol.');
+      if(!candles.length)throw Error(legs.length===2?'Alpaca returned no overlapping SIP bars for this ratio.':'Alpaca returned no SIP bars for this symbol.');
       if(sipRequest!==request||S.tab!=='charts'||sipChartKey()!==key)return;
       sipHistory={key,bars:candles,loadedAt:Date.now()};
       sipActive=true;sipRequest=null;
@@ -666,7 +693,7 @@ async function initApp(){
   async function loadOlderChart(manual=false){
     const series=liveChartHistory();
     if(!series)return;
-    const {base,key,raw,intraday,resolution,symbol,feed}=series;
+    const {base,key,raw,intraday,resolution,legs,feed}=series;
     const prior=olderHistory.get(key)||{bars:[]};
     if(prior.status==='loading'||prior.status==='done'||(prior.status==='error'&&!manual))return;
     const refreshControl=()=>{
@@ -680,9 +707,9 @@ async function initApp(){
     const start=Math.max(historyStart,end-(intraday?resolutionDays(resolution):730)*86_400_000);
     olderHistory.set(key,{...prior,status:'loading',message:''});refreshControl();
     try{
-      const params=new URLSearchParams({symbol,feed,timeframe:resolution,
+      const params=new URLSearchParams({feed,timeframe:resolution,
         start:new Date(start).toISOString(),end:new Date(end).toISOString(),limit:'10000'});
-      const pages=await fetchChartHistory(base,params);
+      const pages=await fetchChartLegs(base,params,legs);
       const active=S.tab==='charts'&&liveChartHistory()?.key===key;
       const previous=active&&chart?chartBars():null;
       const range=previous?.length?chart.timeScale().getVisibleLogicalRange():null;
@@ -707,7 +734,7 @@ async function initApp(){
   async function loadLiveIntraday(symbol,force=false,tf=S.chart.tf){
     if(S.mode!=='live'||S.sources.get(symbol)!=='ALPACA'||!intradayTf(tf))return null;
     const key=intradayKey(symbol,tf),feed=S.liveFeed,resolution=sourceResolution(tf);
-    const isActive=()=>S.symbol===symbol&&intradayTf(S.chart.tf)&&intradayKey(symbol)===key;
+    const isActive=()=>(S.tab==='charts'?chartLegs().includes(symbol):S.symbol===symbol)&&intradayTf(S.chart.tf)&&intradayKey(symbol)===key;
     if(S.intradayPromises.has(key))return S.intradayPromises.get(key);
     const work=(async()=>{
       const current=S.intraday.get(key);
@@ -867,7 +894,7 @@ async function initApp(){
   const workspaceActive=key=>S.tab===key||S.tab==='charts'&&mountedWorkspaceKeys.has(key);
   const persistWorkspaceLayout=()=>writeWorkspaceLayout(localStorage,workspaceLayout);
   function showWorkspace(key){
-    if(S.tab==='charts'&&key!=='charts'&&Object.hasOwn(S.workspaceSections,key)){
+    if(S.tab==='charts'&&!chartRatio&&key!=='charts'&&Object.hasOwn(S.workspaceSections,key)){
       S.chartFullscreen=false;S.workspaceSections[key]=true;mountedWorkspaceKeys.add(key);persistWorkspaceLayout();
     }else S.tab=key;
   }
@@ -1041,18 +1068,23 @@ async function initApp(){
     restoreSymbolState(target);S.tab='charts';render();
     window.scrollTo(0,0);
   }
+  async function fetchDailyChart(symbol){
+    const url=new URL('/api/stocks/bars',canonicalWorkerBase(S.apiBaseUrl));
+    url.searchParams.set('symbol',symbol);
+    const response=await fetch(url);
+    const payload=await response.json();
+    const history=alpacaBars(payload.bars,'1Day');
+    if(!response.ok||!history.length)throw new Error(payload.error||'No daily bars returned for '+symbol+'.');
+    return {history,feed:payload.feed};
+  }
   async function loadMarketChart(symbol){
     const selection=++chartSelection;
     if(S.sources.get(symbol)!=='ALPACA'||!S.data.get(symbol)?.length){
       notice('Loading daily bars for '+symbol+'…');
       try{
-        const url=new URL('/api/stocks/bars',canonicalWorkerBase(S.apiBaseUrl));
-        url.searchParams.set('symbol',symbol);
-        const response=await fetch(url);
-        const payload=await response.json();
-        const history=alpacaBars(payload.bars,'1Day');
-        if(!response.ok||!history.length)throw new Error(payload.error||'No daily bars returned for '+symbol+'.');
-        S.data.set(symbol,history);S.sources.set(symbol,'ALPACA');S.liveFeed=payload.feed||S.liveFeed||'iex';
+        const {history,feed}=await fetchDailyChart(symbol);
+        if(selection!==chartSelection)return false;
+        S.data.set(symbol,history);S.sources.set(symbol,'ALPACA');S.liveFeed=feed||S.liveFeed||'iex';
       }catch(error){
         if(selection===chartSelection)notice('Could not open '+symbol+': '+error.message);
         return false;
@@ -1298,8 +1330,10 @@ async function initApp(){
     ...repeatableIndicators.filter(type=>S.chart[type]).map(type=>({id:type,type,settings:S.chart})),
     ...indicatorCopies().map(copy=>({...copy,settings:{...defaultSettings,...copy.settings,[copy.type]:true}}))
   ];
+  const availableChartIndicator=type=>!chartRatio||type!=='volume'&&!isOptionProjection(type);
   const indicatorInstances=()=>{
     const configured=configuredIndicatorInstances();
+    if(chartRatio)return configured.filter(item=>availableChartIndicator(item.type));
     if(medianVisibility==='hidden')return configured.filter(item=>item.type!=='optionsMedian');
     if(medianVisibility==='shown'&&!configured.some(item=>item.type==='optionsMedian'))
       configured.push({id:'optionsMedian',type:'optionsMedian',settings:S.chart});
@@ -1370,7 +1404,7 @@ async function initApp(){
         '<button type="button" data-action="'+action+'" data-indicator-key="'+id+'" style="--indicator-color:'+color+'">'+
         '<span>'+esc(label)+'</span><span aria-hidden="true"'+(active?' class="chart-indicator-added"':'')+'>'+
         (active?'Add another':'+')+'</span></button>';
-      const choices=repeatableIndicators.map(type=>choose('indicator-add',type,
+      const choices=repeatableIndicators.filter(availableChartIndicator).map(type=>choose('indicator-add',type,
         type==='optionsProbability'?'Options Probability Forecast ('+probabilityBands.map(band=>band.probability).join('/')+'%)':
           type==='optionsMedian'?'Options 50/50 levels':indicatorLabel(type,S.chart),
         indicatorColors[type]||'#7bdac6',activeTypes.includes(type))).join('');
@@ -1400,7 +1434,7 @@ async function initApp(){
     const close=bar.close??bar.value;
     const valueClass=close>=bar.open?'up':'down';
     return '<time>'+esc(dateLabel(time))+'</time>'+[['O',bar.open],['H',bar.high],['L',bar.low],['C',close]]
-      .filter(([,value])=>Number.isFinite(value)).map(([label,value])=>'<span>'+label+' <b class="'+valueClass+'">'+format(value)+'</b></span>').join('');
+      .filter(([,value])=>Number.isFinite(value)).map(([label,value])=>'<span>'+label+' <b class="'+valueClass+'">'+chartPrice(value)+'</b></span>').join('');
   }
   function chartSymbolChoices(query=''){
     const all=[...S.data.keys()].filter(modeSymbol).sort();
@@ -1408,8 +1442,12 @@ async function initApp(){
     const available=new Set([...all,...directory]);
     const choices=(symbols,id,title)=>symbols.length?'<section id="'+id+'"><h3>'+title+'</h3>'+
       symbols.map(symbol=>'<button type="button" data-action="chart-choose-symbol" data-symbol="'+esc(symbol)+'"'+
-        (symbol===S.symbol?' aria-current="true"':'')+'>'+esc(symbol)+'</button>').join('')+'</section>':'';
+        (!chartRatio&&symbol===S.symbol?' aria-current="true"':'')+'>'+esc(symbol)+'</button>').join('')+'</section>':'';
     const q=query.trim().toUpperCase();
+    if(q.includes('/')){
+      const ratio=parseChartRatio(q);
+      return ratio?'<button type="submit">Chart '+esc(ratio.join('/'))+'</button>':'<p>Enter two symbols, e.g. QQQ/SPY.</p>';
+    }
     if(q){const matches=directory.filter(symbol=>symbol.toUpperCase().includes(q)).slice(0,100);
       return choices(matches,'chart-symbol-all','Matches · first '+matches.length+' of up to '+universeCount().toLocaleString('en-US'))||'<p>No matching symbols.</p>';}
     return choices(S.chartRecentSymbols.filter(symbol=>available.has(symbol)),'chart-symbol-recent','Recent')+
@@ -1419,9 +1457,36 @@ async function initApp(){
   function openChartSymbolPicker(){
     const dialog=$('#chart-symbol-dialog');
     dialog.innerHTML=dialogHeader('Find symbol','chart-symbol-title')+
-      '<input type="search" class="chart-symbol-search" data-input="chart-symbol-query" aria-label="Search chart symbols" placeholder="Search '+universeCount().toLocaleString('en-US')+' U.S. equities" autocomplete="off" autofocus>'+
-      '<div class="chart-symbol-choices">'+chartSymbolChoices()+'</div>';
+      '<form data-chart-ratio-form><input type="search" class="chart-symbol-search" data-input="chart-symbol-query" aria-label="Search chart symbols" placeholder="Symbol or ratio, e.g. QQQ/SPY" value="'+esc(chartRatio?chartTicker():'')+'" autocomplete="off" autofocus>'+
+      '<div class="chart-symbol-choices">'+chartSymbolChoices(chartRatio?chartTicker():'')+'</div>'+
+      '<p class="chart-ratio-status" role="status"></p></form>';
     dialog.showModal();
+    dialog.querySelector('input').select();
+  }
+  async function selectChartRatio(form){
+    const input=form.querySelector('input'),message=form.querySelector('[role="status"]');
+    const legs=parseChartRatio(input.value);
+    if(!legs){message.textContent='Enter two symbols separated by /, e.g. QQQ/SPY.';return;}
+    if(input.readOnly)return;
+    const dialog=form.closest('dialog');
+    const selection=++chartSelection;
+    input.readOnly=true;message.textContent='Loading '+legs.join('/')+'…';
+    try{
+      const missing=[...new Set(legs)].filter(symbol=>!S.data.get(symbol)?.length);
+      const histories=await Promise.all(missing.map(fetchDailyChart));
+      if(selection!==chartSelection||!dialog.isConnected||!dialog.open)return;
+      for(const [index,symbol] of missing.entries()){
+        const {history,feed}=histories[index];
+        S.data.set(symbol,history);S.sources.set(symbol,'ALPACA');S.liveFeed=feed||S.liveFeed;
+      }
+      chartRatio=legs;S.scanReview=null;S.drawLine=false;S.pendingChartRange=null;
+      render();
+      $('[data-action="chart-symbol-picker"]')?.focus({preventScroll:true});
+    }catch(error){
+      message.textContent='Could not chart '+legs.join('/')+'. '+error.message;
+    }finally{
+      input.readOnly=false;
+    }
   }
   function setTimeframe(value){
     S.chart.tf=value;S.result=null;S.sweep=null;
@@ -1449,19 +1514,20 @@ async function initApp(){
       '<div class="chart-timeframes" role="group" aria-label="Timeframe shortcuts">'+shortcuts+'</div>'+
       '<input type="range" min="0" max="'+(frames.length-1)+'" step="1" value="'+index+'" style="--frame-progress:'+
       frameProgress(index,frames.length-1)+'" data-chart-frame-scale aria-label="Timeframe scale" aria-valuetext="'+frames[index][1]+'"></div>';
+    const ticker=esc(chartTicker());
     const fullscreenLabel=S.chartFullscreen?'Exit fullscreen':'Fullscreen';
     const fullscreenIcon=S.chartFullscreen?
       chartIcon('<path d="M4 9h5V4m6 0v5h5m0 6h-5v5m-6 0v-5H4"/>'):
       chartIcon('<path d="M9 4H4v5m11-5h5v5m0 6v5h-5m-6 0H4v-5"/>');
     return '<div class="chart-toolbar">'+
-      '<button type="button" class="chart-ticker" data-action="chart-symbol-picker" data-symbol="'+esc(S.symbol)+
-      '" aria-label="Change symbol, '+esc(S.symbol)+'" aria-haspopup="dialog"><span class="chart-ticker-name">'+esc(S.symbol)+'</span>'+
+      '<button type="button" class="chart-ticker" data-action="chart-symbol-picker" data-symbol="'+ticker+
+      '" aria-label="Change symbol, '+ticker+'" aria-haspopup="dialog"><span class="chart-ticker-name">'+ticker+'</span>'+
       chartIcon('<path d="m6 9 6 6 6-6"/>')+'</button>'+frameScale+
       '<div class="chart-toolbar-actions">'+
       '<button type="button" class="chart-add-indicator" data-action="indicator-picker" aria-haspopup="dialog" aria-label="New indicator" title="New indicator">'+
       '<span class="chart-add-icon" aria-hidden="true">+</span> Indicator</button>'+
-      '<button type="button" class="chart-options-toggle" data-action="chart-options-toggle" aria-label="Options Builder" title="Options Builder" '+
-      'aria-controls="chart-options-dock" aria-expanded="'+chartOptionsOpen+'">Options<span class="chart-options-full-label"> Builder</span></button>'+
+      (chartRatio?'':'<button type="button" class="chart-options-toggle" data-action="chart-options-toggle" aria-label="Options Builder" title="Options Builder" '+
+      'aria-controls="chart-options-dock" aria-expanded="'+chartOptionsOpen+'">Options<span class="chart-options-full-label"> Builder</span></button>')+
       '<button type="button" data-action="reset-price-scale" title="Reset price scale" aria-label="Reset price scale">Auto</button>'+
       '<button type="button" class="chart-icon" data-action="'+(S.chartFullscreen?'chart-exit-fullscreen':'chart-fullscreen')+
       '" aria-label="'+fullscreenLabel+'" title="'+fullscreenLabel+'">'+fullscreenIcon+'</button>'+
@@ -1470,11 +1536,11 @@ async function initApp(){
       '</summary><div class="chart-tools-menu">'+
       button(S.chart.duplicatePricePane?'Remove duplicate chart':'Duplicate chart','duplicate-price-chart','small')+
       button(S.drawLine?'Cancel price line':'Horizontal line','draw-line','small')+
-      button(indicatorInstances().some(item=>item.type==='optionsMedian')?'Hide options 50/50':'Show options 50/50','options-median-toggle','small')+
-      button('View 50/50 dots','options-median-view','small')+
+      (chartRatio?'':button(indicatorInstances().some(item=>item.type==='optionsMedian')?'Hide options 50/50':'Show options 50/50','options-median-toggle','small')+
+      button('View 50/50 dots','options-median-view','small'))+
       button('Workspace tools & overlays','chart-workspace-tools','small')+
       button('Clear price levels','clear-lines','small')+button('Export PNG','chart-png','small')+
-      button('Backtest this symbol','view-backtest','small chart-mobile-backtest')+'</div></details>'+
+      (chartRatio?'':button('Backtest this symbol','view-backtest','small chart-mobile-backtest'))+'</div></details>'+
       '<button type="button" class="chart-icon" data-action="chart-settings" aria-label="Chart settings" title="Chart settings" aria-haspopup="dialog">'+chartIcon('<path d="M12 3v2m0 14v2M3 12h2m14 0h2M5.6 5.6l1.4 1.4m10 10 1.4 1.4M18.4 5.6 17 7M7 17l-1.4 1.4"/><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2.5"/>')+'</button></div></div>';
   }
   const optionsMedianCache = new Map();
@@ -1664,7 +1730,7 @@ async function initApp(){
     return '<button type="button" class="btn small" data-action="chart-workspace-open" data-workspace-key="'+key+'">'+label+'</button>';
   }
   function chartWorkspaceControls(){
-    if(!workspaceToolGroups[0][1].some(([key])=>chartTools[key]))return '';
+    if(chartRatio||!workspaceToolGroups[0][1].some(([key])=>chartTools[key]))return '';
     const row=(key,title,body)=>chartTools[key]?'<div class="chart-workspace-row" data-chart-workspace-row="'+key+'"><strong>'+title+'</strong>'+body+'</div>':'';
     const list=S.watchlists.find(item=>item.id===S.watchlistId);
     const watchSymbols=(list?.symbols||[]).filter(modeSymbol);
@@ -1710,20 +1776,21 @@ async function initApp(){
   function chartsView(){
     const b=chartBars(),source=S.sources.get(S.symbol),sip=chartSipHistory();
     const intro=S.chartFullscreen?'':'<div class="headrow chart-page-heading"><h1>Chart Lab</h1>'+
-      button('Backtest this symbol','view-backtest','small')+'</div>';
-    const stale=!sip&&!S.chartFullscreen&&staleReason(S.symbol)?
+      (chartRatio?'':button('Backtest this symbol','view-backtest','small'))+'</div>';
+    const stale=!chartRatio&&!sip&&!S.chartFullscreen&&staleReason(S.symbol)?
       '<div class="info-strip warning" id="chart-stale-warning" role="status">'+
       '<strong>'+esc(S.symbol)+' daily bars lag the observed universe reference '+esc(S.freshness.expected)+'</strong>'+
       staleNote(S.symbol)+'</div>':'';
     const panel='<div class="panel '+(S.chartFullscreen?'chart-is-fullscreen':'')+
       '" id="chart-lab-panel" data-fullscreen="'+S.chartFullscreen+'">'+chartControls()+scanReviewControls()+
       '<div class="chart-readout" id="readout"><div id="chart-ohlc-readout">'+chartReadout(b.at(-1))+'</div>'+
-      '<span id="options-pnl-readout" class="chart-options-pnl-readout" hidden></span></div>'+chartWorkspaceControls()+
-      '<div class="chart-options-layout'+(chartOptionsOpen?' has-options-dock':'')+'">'+
+      '<span id="options-pnl-readout" class="chart-options-pnl-readout" hidden></span>'+
+      (chartRatio?'<span class="muted">Price ratio'+(['candles','bars'].includes(S.chart.style)?' · estimated highs and lows':'')+'</span>':'')+'</div>'+chartWorkspaceControls()+
+      '<div class="chart-options-layout'+(optionsDockVisible()?' has-options-dock':'')+'">'+
       '<div class="chart-stage" id="chart-stage"><div class="chart-area" id="price-chart"'+(!S.chartFullscreen&&S.chartHeight!=null?' style="height:'+S.chartHeight+'px"':'')+'></div>'+
       chartIndicatorLegend(b)+'</div>'+
-      (chartOptionsOpen?'<div id="chart-options-resize" role="separator" tabindex="0" aria-label="Resize Options Builder" aria-controls="chart-options-dock" title="Drag to resize. Double-click to reset."></div>':'')+
-      '<aside id="chart-options-dock" aria-label="Chart options builder"'+(chartOptionsOpen?'':' hidden')+'></aside></div>'+
+      (optionsDockVisible()?'<div id="chart-options-resize" role="separator" tabindex="0" aria-label="Resize Options Builder" aria-controls="chart-options-dock" title="Drag to resize. Double-click to reset."></div>':'')+
+      '<aside id="chart-options-dock" aria-label="Chart options builder"'+(optionsDockVisible()?'':' hidden')+'></aside></div>'+
       '<div class="chart-ranges" aria-label="Chart range" role="group">'+
       button('1M','range-1m','small')+button('3M','range-3m','small')+button('1Y','range-1y','small')+
       button('All','range-all','small')+button('Fit','range-fit','small')+
@@ -1737,11 +1804,12 @@ async function initApp(){
        '<dialog id="chart-indicator-dialog" class="chart-dialog" aria-labelledby="chart-dialog-title"></dialog>'+
       '<dialog id="chart-symbol-dialog" class="chart-dialog" aria-labelledby="chart-symbol-title"></dialog>'+
       '<dialog id="scan-rules-dialog" class="chart-dialog" aria-labelledby="scan-rules-title"></dialog></div>';
-    const footer=S.chartFullscreen?'':'<p class="chart-data">'+esc(S.symbol)+' · '+
-      (sip?'Alpaca SIP history · 15+ min delay':source==='ALPACA'?'Alpaca '+esc(String(S.liveFeed).toUpperCase()):source==='IMPORTED'?'Imported':'No data')+
+    const footer=S.chartFullscreen?'':'<p class="chart-data">'+esc(chartTicker())+' · '+
+      (sip?'Alpaca SIP history · 15+ min delay':liveChartLegs()?'Alpaca '+esc(String(S.liveFeed).toUpperCase()):
+        chartRatio?'Matched component bars':source==='IMPORTED'?'Imported':'No data')+
       ' · '+b.length+' '+esc(S.chart.tf)+' bars</p>';
     return intro+stale+panel+(S.chartFullscreen?'':'<div id="pine-chart-error" role="alert"></div>')+
-      footer+(S.chartFullscreen?'':sourceStrip()+
+      footer+(S.chartFullscreen||chartRatio?'':sourceStrip()+
         '<section id="chart-workspaces" aria-label="Workspaces"></section>');
   }
   function btOptions(){
@@ -2494,7 +2562,7 @@ async function initApp(){
     }
     clearWorkspaceDrag();
     if(liveScanPending&&(quickScreenerVisible()||S.tab==='charts'||S.tab==='data'))applyPendingLiveScan();
-    const keepOptions=S.tab==='options'||S.tab==='charts'&&(chartOptionsOpen||S.workspaceSections.options||mountedWorkspaceKeys.has('options'));
+    const keepOptions=S.tab==='options'||S.tab==='charts'&&!chartRatio&&(chartOptionsOpen||S.workspaceSections.options||mountedWorkspaceKeys.has('options'));
     if(retainedOptionsHost){
       if(keepOptions)retainedOptionsHost.remove();
       else{optionsBuilder.unmount();retainedOptionsHost=null;mountedWorkspaceKeys.delete('options');}
@@ -2510,24 +2578,23 @@ async function initApp(){
       if(S.data.has(S.symbol)){
         S.chartRecentSymbols=[S.symbol,...S.chartRecentSymbols.filter(symbol=>symbol!==S.symbol)].slice(0,6);
       }
-      if(chartOptionsOpen){
+      if(optionsDockVisible()){
         mountOptionsIn($('#chart-options-dock'));
         stopOptionsDockResize=mountOptionsDockResize();
       }
       mountChartResize();mountPriceChart(viewport);populateChartWorkspaces();
     }
-    if(['charts','backtest','optimize'].includes(S.tab)&&intradayTf(S.chart.tf)&&
-      S.mode==='live'&&S.sources.get(S.symbol)==='ALPACA'){
-      const key=intradayKey(S.symbol),entry=S.intraday.get(key),state=S.intradayStatus.get(key);
-      const fresh=intradayCacheFresh(entry,{symbol:S.symbol,feed:S.liveFeed,
-        expected:expectedNyseBarDate(),now:Date.now()});
-      // A chart can outlive its five-minute cache window while a newer daily
-      // scan updates the header. Recheck stale in-memory bars on the next
-      // render, but back off for five minutes after an unsuccessful refresh.
-      const retryDue=!state||(state.status==='ready'&&
-        Date.now()-Number(state.checkedAt||0)>=300_000);
-      if(!fresh&&retryDue)
-        void Promise.resolve().then(()=>loadLiveIntraday(S.symbol)).catch(()=>{});
+    if(['charts','backtest','optimize'].includes(S.tab)&&intradayTf(S.chart.tf)&&S.mode==='live'){
+      for(const symbol of new Set(S.tab==='charts'?chartLegs():[S.symbol])){
+        if(S.sources.get(symbol)!=='ALPACA')continue;
+        const key=intradayKey(symbol),entry=S.intraday.get(key),state=S.intradayStatus.get(key);
+        const fresh=intradayCacheFresh(entry,{symbol,feed:S.liveFeed,
+          expected:expectedNyseBarDate(),now:Date.now()});
+        // Recheck stale in-memory bars on render with a five-minute retry window.
+        const retryDue=!state||(state.status==='ready'&&Date.now()-Number(state.checkedAt||0)>=300_000);
+        if(!fresh&&retryDue)
+          void Promise.resolve().then(()=>loadLiveIntraday(symbol)).catch(()=>{});
+      }
     }
     if(S.tab==='backtest')mountBacktestCharts();
     saveSettings();
@@ -2768,7 +2835,16 @@ async function initApp(){
     return {refresh,move(param){({point,paneIndex,logical}=param);refresh();}};
   }
   function mountPriceChart(previousViewport){
-    const b=chartBars(),el=$('#price-chart');if(!b.length){const state=S.intradayStatus.get(intradayKey(S.symbol));
+    const b=chartBars(),el=$('#price-chart');
+    if(!b.length&&chartRatio){
+      const states=intradayTf(S.chart.tf)?chartLegs().map(symbol=>S.intradayStatus.get(intradayKey(symbol))):[];
+      const loading=states.some(state=>state?.status==='loading');
+      const error=states.find(state=>state?.status==='error')?.error;
+      el.innerHTML='<div class="empty"><strong>'+esc(loading?'Loading ratio bars…':error?'Ratio bars unavailable':'No overlapping '+S.chart.tf+' bars for '+chartTicker())+
+        '</strong>'+esc(error||'Both symbols need data for the same time period.')+'</div>';
+      return;
+    }
+    if(!b.length){const state=S.intradayStatus.get(intradayKey(S.symbol));
       el.innerHTML='<div class="empty"><strong>'+ (state?.status==='loading'?'Loading real Alpaca intraday bars':state?.status==='error'?'Live intraday unavailable':'No genuine '+esc(S.chart.tf)+' bars available')+
         '</strong>'+esc(state?.error||'Select a daily timeframe or import timestamped intraday OHLCV. We do not simulate market data.')+'</div>';return;}
     if(S.chart.duplicatePricePane&&!S.chartFullscreen&&S.chartHeight==null)el.style.height='650px';
@@ -2785,7 +2861,8 @@ async function initApp(){
     });
     timeScale.applyOptions({timeVisible:intraday,secondsVisible:false,lockVisibleTimeRangeOnResize:true});
     mountPriceAxisTouch(el,chart);
-    const baseOptions={priceLineVisible:false,lastValueVisible:true};
+    const baseOptions={priceLineVisible:false,lastValueVisible:true,
+      ...(chartRatio?{priceFormat:{type:'price',precision:6,minMove:0.000001}}:{})};
     const type=S.chart.style==='line'?LineSeries:S.chart.style==='area'?AreaSeries:S.chart.style==='bars'?BarSeries:CandlestickSeries;
     const style=S.chart.style==='candles'?{upColor:colors.up,downColor:colors.down,borderVisible:false,wickUpColor:colors.up,wickDownColor:colors.down}:S.chart.style==='bars'?{upColor:colors.up,downColor:colors.down}:{color:colors.blue,lineColor:colors.blue,topColor:'#278cb263',bottomColor:'#278cb200',lineWidth:2};
     const base=chart.addSeries(type,{...baseOptions,...style});
@@ -2815,7 +2892,7 @@ async function initApp(){
     let activeOptionsPnl=null,activePayoff=null,displayedIndex=b.length-1;
     const latest=b.at(-1);
     const historyTimes=b.map(bar=>bar.time);
-    const docked=chartOptionsOpen;
+    const docked=optionsDockVisible();
     let payoffTimeline=null,payoffHorizon=null,payoffTimes=historyTimes,payoffTime=null,payoffBracket=null;
     let lastScenarioKey=prior?.docked===docked?prior.scenarioKey:'';
     const dateOnAxis=at=>Date.parse(nyDateAndClock(at).date+'T00:00:00Z');
@@ -2908,7 +2985,7 @@ async function initApp(){
         (activePayoff.quoteAnchored?' The model starts from the latest option prices for the selected quote method.':''):node.textContent;
     };
     refreshWorkspaceOverlays=()=>{
-      if(!el.isConnected)return;
+      if(!el.isConnected||chartRatio)return;
       const snapshot=optionsBuilder.chartPositions(S.symbol);
       const alerts=chartTools.alertLevels?chartAlertLevels(S.alerts,S.symbol):[];
       const strikes=chartTools.strikes?chartOptionLevels(snapshot,S.symbol):[];
@@ -2988,14 +3065,14 @@ async function initApp(){
       }
     }
     if(S.chart.log){base.priceScale().applyOptions({mode:PriceScaleMode.Logarithmic});duplicateBase?.priceScale().applyOptions({mode:PriceScaleMode.Logarithmic});}
-    for(const p of S.chart.lines[S.symbol]||[])addPriceLine({price:p,color:'#e4b766',lineWidth:1,lineStyle:2,axisLabelVisible:true,title:'Level'});
+    for(const p of S.chart.lines[chartTicker()]||[])addPriceLine({price:p,color:'#e4b766',lineWidth:1,lineStyle:2,axisLabelVisible:true,title:'Level'});
     const pineMarkers=[];
-    const tradeMarkers=chartTools.trades&&S.result&&S.resultSymbol===S.symbol&&S.resultTf===S.chart.tf?
+    const tradeMarkers=!chartRatio&&chartTools.trades&&S.result&&S.resultSymbol===S.symbol&&S.resultTf===S.chart.tf?
       matchingTradeMarkers(tradeFillMarkers(S.result.trades),b):[];
     pineMarkers.push(...tradeMarkers);
     el.dataset.workspaceTradeMarkers=String(tradeMarkers.length);
     const custom=chartTools.pine?[...S.activeIndicators]:[];
-    if(chartTools.pine&&S.bt.strategy==='pine-custom'&&S.activeStrategy)custom.push({...S.activeStrategy,id:'strategy'});
+    if(!chartRatio&&chartTools.pine&&S.bt.strategy==='pine-custom'&&S.activeStrategy)custom.push({...S.activeStrategy,id:'strategy'});
     let renderedPineScripts=0;
     const pineErrors=[],pineBars=b.slice(-6000);
     for(const item of custom){
@@ -3035,7 +3112,7 @@ async function initApp(){
         if(cell){
           const label=document.createElement('div');
           label.className='chart-indicator-legend chart-pane-legend';
-          label.textContent=S.symbol+' · Duplicate chart · Linked time axis';
+          label.textContent=chartTicker()+' · Duplicate chart · Linked time axis';
           label.setAttribute('aria-label','Duplicate price chart');
           cell.append(label);
         }
@@ -3057,7 +3134,7 @@ async function initApp(){
     const errorBox=$('#pine-chart-error');
     if(errorBox&&pineErrors.length){errorBox.className='pine-error';errorBox.textContent=pineErrors.join(' | ');}
 
-    chart.subscribeClick(param=>{if(!S.drawLine||!param.point)return;const target=param.paneIndex===1&&duplicateBase?duplicateBase:base;const p=target.coordinateToPrice(param.point.y);if(p==null||!Number.isFinite(p))return;const price=Number(p.toFixed(4));(S.chart.lines[S.symbol]??=[]).push(price);addPriceLine({price,color:'#e4b766',lineWidth:1,lineStyle:2,axisLabelVisible:true,title:'Level'});S.drawLine=false;saveSettings();notice('Added horizontal price level at '+format(price,4));});
+    chart.subscribeClick(param=>{if(!S.drawLine||!param.point)return;const target=param.paneIndex===1&&duplicateBase?duplicateBase:base;const p=target.coordinateToPrice(param.point.y);if(p==null||!Number.isFinite(p))return;const price=Number(p.toFixed(chartRatio?6:4));(S.chart.lines[chartTicker()]??=[]).push(price);addPriceLine({price,color:'#e4b766',lineWidth:1,lineStyle:2,axisLabelVisible:true,title:'Level'});S.drawLine=false;saveSettings();notice('Added horizontal price level at '+format(price,chartRatio?6:4));});
     const barIndices=new Map(b.map((bar,index)=>[stamp(bar.time),index]));
     const readout=$('#chart-ohlc-readout');
     const indicatorTypes=new Map(instances.map(item=>[item.id,item.type]));
@@ -3361,7 +3438,8 @@ async function initApp(){
     const {base,response,payload,history,recovered,parsed,durationMs}=result;
     if(recovered)S.apiBaseUrl=base;
     const selected=S.symbol;
-    for(const [symbol,source] of S.sources)if(source==='ALPACA'&&symbol!==selected){S.sources.delete(symbol);S.data.delete(symbol);}
+    const keep=new Set([selected,...(chartRatio||[])]);
+    for(const [symbol,source] of S.sources)if(source==='ALPACA'&&!keep.has(symbol)){S.sources.delete(symbol);S.data.delete(symbol);}
     const loaded=[];
     for(const [symbol,liveBars] of parsed){S.data.set(symbol,liveBars);S.sources.set(symbol,'ALPACA');loaded.push(symbol);}
     S.mode='live';S.liveFeed=payload.feed||'iex';
@@ -3928,7 +4006,7 @@ async function initApp(){
     'server-scan':()=>runServerScreener(),
     'test-live':()=>testLiveBackend().catch(err=>notice('Backend test failed: '+err.message)),
     'view-charts':()=>{S.tab='charts';render();},
-    'refresh-intraday':()=>{if(S.mode==='live')void loadLiveIntraday(S.symbol,true).catch(()=>{});
+    'refresh-intraday':()=>{if(S.mode==='live')for(const symbol of new Set(chartLegs()))void loadLiveIntraday(symbol,true).catch(()=>{});
       else notice('Only Alpaca Live mode can refresh real intraday bars.');},
     'view-backtest':()=>{showWorkspace('backtest');S.lastBacktestSymbol=S.symbol;render();},
     'view-optimize':()=>{showWorkspace('optimize');render();},
@@ -3984,7 +4062,9 @@ async function initApp(){
     'chart-symbol-picker':()=>openChartSymbolPicker(),
     'chart-choose-symbol':async el=>{
       const symbol=el.dataset.symbol;
+      ++chartSelection;
       if(!S.data.has(symbol)&&!await loadMarketChart(symbol))return;
+      S.pendingChartRange=null;S.drawLine=false;
       restoreSymbolState(symbol);
       render();
       $('[data-action="chart-symbol-picker"]')?.focus({preventScroll:true});
@@ -4042,8 +4122,8 @@ async function initApp(){
       else applyIndicatorChange(key,updateIndicatorSetting(S.chart,key,'enabled',false));
     },
     'draw-line':()=>{S.drawLine=!S.drawLine;preserveChartViewport();render();},
-    'clear-lines':()=>{S.chart.lines[S.symbol]=[];preserveChartViewport();render();},
-    'chart-png':()=>{if(!chart)return;try{const canvas=chart.takeScreenshot();canvas.toBlob(blob=>{if(!blob)return;const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='market-lens-'+S.symbol+'.png';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);});}catch{notice('Chart image export is unsupported in this browser.');}},
+    'clear-lines':()=>{S.chart.lines[chartTicker()]=[];preserveChartViewport();render();},
+    'chart-png':()=>{if(!chart)return;try{const canvas=chart.takeScreenshot();canvas.toBlob(blob=>{if(!blob)return;const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='market-lens-'+chartTicker().replace('/','-over-')+'.png';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);});}catch{notice('Chart image export is unsupported in this browser.');}},
     'pin-variant-baseline':()=>{
       S.variantBaseline=structuredClone(variantSetup());S.variantComparison=null;render();
       $('[data-action="compare-variant"]').focus({preventScroll:true});
@@ -4171,6 +4251,11 @@ async function initApp(){
   },true);
   document.addEventListener('submit',ev=>{
     const form=ev.target;
+    if(form.matches('[data-chart-ratio-form]')){
+      ev.preventDefault();
+      if(form.querySelector('input').value.includes('/'))void selectChartRatio(form);
+      return;
+    }
     if(!form.closest('#chart-indicator-dialog'))return;
     ev.preventDefault();
     const key=form.dataset.indicatorKey;
@@ -4218,6 +4303,7 @@ async function initApp(){
     if(el.dataset.input==='scan-name'){S.scanDraft=el.value;return;}
     if(el.dataset.input==='chart-symbol-query'){
       $('.chart-symbol-choices').innerHTML=chartSymbolChoices(el.value);
+      $('.chart-ratio-status').textContent='';
       return;
     }
     if(el.dataset.input==='symbol-search'){
